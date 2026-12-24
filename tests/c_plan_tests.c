@@ -464,6 +464,54 @@ static void c_test_ignored_incompatibility(const NexusPath *root, NexusDataArena
                          "\nPackage z is incompatible with y (ui), which the profile overrides: only one package may provide ui.");
 }
 
+/*
+Summary: a forced order beats a preference silently and a requirement by the
+  package it names loudly: the requirement no longer orders the two, but must
+  still be met.
+*/
+static void c_test_forced_order(const NexusPath *root, NexusDataArena *arena) {
+  static const CTestPackage       loose[]   = {{"a", "1.0.0", ""}, {"b", "1.0.0", "\"after\":[\"a\"]"}};
+  static const CTestPackage       needed[]  = {{"a", "1.0.0", ""}, {"b", "1.0.0", "\"requires\":[{\"id\":\"a\"}]"}};
+  static const CTestPackage       mutual[]  = {{"a", "1.0.0", "\"requires\":[{\"id\":\"b\"}]"},
+                                               {"b", "1.0.0", "\"requires\":[{\"id\":\"a\"}]"}};
+  static const CTestPackage       long_[]   = {{"a", "1.0.0", "\"requires\":[{\"id\":\"b\"}]"},
+                                               {"b", "1.0.0", "\"requires\":[{\"id\":\"c\"}]"},
+                                               {"c", "1.0.0", "\"requires\":[{\"id\":\"a\"}]"}};
+  static const CTestPackage       broken[]  = {{"a", "1.0.0", "\"requires\":[{\"id\":\"b\"},{\"id\":\"gone\"}]"},
+                                               {"b", "1.0.0", "\"requires\":[{\"id\":\"a\"}]"},
+                                               {"c", "1.0.0", "\"requires\":[{\"id\":\"b\"}]"}};
+  static const CTestPackage       named[]   = {{"a", "1.0.0", "\"requires\":[{\"id\":\"ui\"}]"},
+                                               {"b", "1.0.0", "\"requires\":[{\"id\":\"a\"}],\"provides\":[{\"name\":\"ui\"}]"}};
+  static const CTestPackage       unmet[]   = {{"a", "1.0.0", "\"requires\":[{\"id\":\"ui\"}]"},
+                                               {"b", "1.0.0", "\"requires\":[{\"id\":\"gone\"}],\"provides\":[{\"name\":\"ui\"}]"}};
+  static const ConcordiaReference both[]    = {{"a", NULL}, {"b", NULL}};
+  static const ConcordiaReference three[]   = {{"a", NULL}, {"b", NULL}, {"c", NULL}};
+  static const ConcordiaOverride  a_after[] = {{COK_ORDER_AFTER, "a", "b"}};
+  static const ConcordiaOverride  b_after[] = {{COK_ORDER_AFTER, "b", "a"}};
+  static const ConcordiaOverride  a_c[]     = {{COK_ORDER_AFTER, "a", "c"}};
+  static const ConcordiaOverride  against[] = {{COK_ORDER_AFTER, "a", "b"}, {COK_ORDER_AFTER, "b", "a"}};
+  static const ConcordiaOverride  nothing[] = {{COK_ORDER_AFTER, "a", "a"}, {COK_ORDER_AFTER, "a", "ghost"}, {COK_ORDER_AFTER, "ghost", "a"}};
+
+#define C_TEST_WAIVED(order, package, cycle) order "\nPackage " package " is part of a dependency cycle, which the profile overrides: " cycle "."
+  C_TEST_PLAN_OVERRIDDEN("forced_loose", loose, both, a_after, "b@1.0.0 a@1.0.0");
+  C_TEST_PLAN_OVERRIDDEN("forced_absent", loose, both, nothing, "a@1.0.0 b@1.0.0");
+  C_TEST_PLAN_OVERRIDDEN("forced_needed", needed, both, a_after, C_TEST_WAIVED("b@1.0.0 a@1.0.0", "b", "a, b, a"));
+  C_TEST_PLAN_OVERRIDDEN("forced_mutual", mutual, both, a_after, C_TEST_WAIVED("b@1.0.0 a@1.0.0", "b", "a, b, a"));
+  C_TEST_PLAN_OVERRIDDEN("forced_other", mutual, both, b_after, C_TEST_WAIVED("a@1.0.0 b@1.0.0", "a", "b, a, b"));
+  C_TEST_PLAN_OVERRIDDEN("forced_long", long_, three, a_c, C_TEST_WAIVED("c@1.0.0 b@1.0.0 a@1.0.0", "c", "a, c, a"));
+  C_TEST_PLAN_OVERRIDDEN("forced_broken", broken, three, a_after,
+                         "\nPackage a requires gone, which is missing."
+                         "\nPackage b was left out because a was left out."
+                         "\nPackage c was left out because b was left out, starting with a.");
+  C_TEST_PLAN_OVERRIDDEN("forced_name", named, both, b_after, C_TEST_WAIVED("a@1.0.0 b@1.0.0", "a", "b, a, b"));
+  C_TEST_PLAN_OVERRIDDEN("forced_unmet", unmet, both, b_after,
+                         "\nPackage b requires gone, which is missing."
+                         "\nPackage a was left out because b was left out.");
+  C_TEST_PLAN_OVERRIDDEN("forced_against", loose, both, against,
+                         "\nPackage a is part of a dependency cycle: a, b, a."
+                         "\nPackage b is part of a dependency cycle: a, b, a.");
+}
+
 typedef struct CTestRange {
   const char *range;
   const char *version;
@@ -807,6 +855,7 @@ int main(void) {
   c_test_exclusive(&root, &arena);
   c_test_ignored_version(&root, &arena);
   c_test_ignored_incompatibility(&root, &arena);
+  c_test_forced_order(&root, &arena);
   c_test_name_taken(&root, &arena);
   c_test_ranges(&root, &arena);
   c_test_random_sets(&root, &arena);
