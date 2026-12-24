@@ -6,10 +6,10 @@ that lists every other file by its SHA-256, under one Ed25519 signature. An
 application adds packages to a catalog, and Concordia says of each one it
 refuses why.
 
-So far it seals content-only packages, verifies packages into a catalog, plans
-the load order of the enabled ones, with provided names and incompatibilities,
-and words each issue as a sentence. Saved profiles, proposals, starting plugins
-and patched data are declared in `concordia.h` and not built yet.
+So far it seals packages, verifies them into a catalog, plans the load order of
+the enabled ones, with provided names and incompatibilities, starts their
+plugins through Proteus and words each issue as a sentence. Saved profiles,
+proposals and patched data are declared in `concordia.h` and not built yet.
 
 Linux only, with GCC or Clang.
 
@@ -63,8 +63,24 @@ const ConcordiaPlan *plan = concordia_plan_compute(&arena, catalog, &profile);
 says why each other enabled package was left out. Of two packages that clash, the
 one enabled later is left out, until an enabled package resolves the clash.
 `concordia_plan_packages_example` takes the arguments of the listing example,
-then the identifiers to enable. `concordia.h` describes the package format and
-every function.
+then the identifiers to enable.
+
+A session starts the planned plugins through a Proteus loader that the
+application created and offered its interfaces on:
+
+```c
+ConcordiaSession *session = NULL;
+NexusError *started = concordia_session_start(catalog, plan, loader, &journal, &session);
+PPlugin *plugin = concordia_session_plugin_get(session, "com.me.magic");
+NexusError *stopped = concordia_session_stop(session);
+```
+
+A plugin that fails is an issue in `concordia_session_issues_get` and the rest
+load. If the process dies while a plugin starts, `concordia_journal_read` names
+it on the next run. A package with a binary is sealed with `concordia_seal`,
+which records what the binary declares; the binary must record the package's
+identifier and version. `concordia.h` describes the package format and every
+function.
 
 ## Dependencies and build
 
@@ -72,8 +88,8 @@ Concordia uses [Nexus](https://github.com/LordMartron94/MergeSource-Nexus)
 (files, JSON, hashing, signatures),
 [Proteus](https://github.com/LordMartron94/MergeSource-Proteus) (plugins) and
 [Ordo](https://github.com/LordMartron94/MergeSource-Ordo) (ordering and
-solving). Proteus uses [Echo](https://github.com/LordMartron94/MergeSource-Echo)
-(logging). Nexus fetches stb, xxHash, BLAKE3 and Argon2 during configuration, so
+solving). Proteus, `concordia_seal` and the tests use
+[Echo](https://github.com/LordMartron94/MergeSource-Echo) (logging). Nexus fetches stb, xxHash, BLAKE3 and Argon2 during configuration, so
 the first configure needs network access.
 
 On Debian 12, run `sudo apt install build-essential cmake git libssl-dev`.
