@@ -7,6 +7,15 @@
 #define C_MANIFEST_FILE  "concordia.json"
 #define C_SIGNATURE_FILE "concordia.sig"
 
+/* Manifest members that more than one file names. */
+#define C_MEMBER_ID         "id"
+#define C_MEMBER_NAME       "name"
+#define C_MEMBER_VERSION    "version"
+#define C_MEMBER_BINARY     "binary"
+#define C_MEMBER_PATCHES    "patches"
+#define C_MEMBER_INTERFACES "interfaces"
+#define C_MEMBER_FILES      "files"
+
 /* A patch file as it was verified, so that the bytes used are those. */
 typedef struct CPatch {
   const char *path;
@@ -97,6 +106,16 @@ extern const char *c_manifest_check(NexusDataArena *arena, const NexusJson *mani
 
 /* Summary: NULL when the binary and every patch file the manifest names are among files, else what is wrong. */
 extern const char *c_manifest_references_check(NexusDataArena *arena, const NexusJson *manifest, const char *const *files, uint32 file_count);
+
+/* ---- TRUST ---- */
+
+/*
+Summary: holds a manifest's signature against the trust. out_fault is NULL when
+  the package is trusted; signature is NULL when there is no concordia.sig.
+*/
+extern NEXUS_NODISCARD NexusError *c_trust_signature_check(NexusDataArena *arena, const ConcordiaTrust *trust, const char *identifier,
+                                                           const byte *manifest, uint_large manifest_size, const byte *signature,
+                                                           uint_large signature_size, const char **out_fault);
 
 /* ---- PACKAGE ---- */
 

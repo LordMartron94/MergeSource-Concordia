@@ -238,6 +238,167 @@ static void c_test_retention(const NexusPath *root, NexusDataArena *arena) {
   C_TEST_REQUIRE(concordia_catalog_issues_get(catalog).count == 0U);
 }
 
+/* Summary: an unsealed package of identifier below root, with one data file. */
+static NexusPath c_test_package_create(const NexusPath *root, const char *directory_name, const char *identifier, const char *version) {
+  char      manifest[512];
+  NexusPath directory;
+
+  directory = c_test_path(root, directory_name);
+  (void)nexus_strings_string_format_with_truncation(manifest, sizeof(manifest),
+                                                    "{\"concordia\":1,\"id\":\"%s\",\"name\":\"Base\",\"version\":\"%s\"}", identifier, version);
+  c_test_file_write(&directory, "concordia.json", manifest);
+  c_test_file_write(&directory, "data/table.txt", C_TEST_DATA);
+
+  return directory;
+}
+
+/* Summary: a signer of identifiers holding the public half of seed. */
+static ConcordiaSigner c_test_signer(const byte *seed, const char *identifiers) {
+  ConcordiaSigner signer;
+
+  signer.identifiers = identifiers;
+  c_test_succeed(nexus_signature_ed25519_public_key_get(seed, signer.public_key));
+
+  return signer;
+}
+
+/* Summary: a sealed package is trusted under its signer, and nothing else passes for it. */
+static void c_test_trust(const NexusPath *root, NexusDataArena *arena) {
+  static const byte     seed[NEXUS_SIGNATURE_ED25519_PRIVATE_KEY_SIZE]  = {1U};
+  static const byte     other[NEXUS_SIGNATURE_ED25519_PRIVATE_KEY_SIZE] = {2U};
+  ConcordiaSigner       signers[2];
+  ConcordiaTrust        trust  = {NULL, 0U, FALSE};
+  ConcordiaTrust        no_one = {NULL, 0U, FALSE};
+  ConcordiaTrust        anyone = {NULL, 0U, TRUE};
+  ConcordiaCatalog     *catalog;
+  NexusPath             directory;
+  NexusPath             path;
+  char                 *text = NULL;
+  char                 *letter;
+  uint32                i;
+
+  static const char *const covering[] = {"acme.tools.saw", "acme.*", "acme.tools.*"};
+  static const char *const outside[]  = {"acme.tools", "acme.tools.saw.*", "acme.tool", "other.*"};
+
+  trust.signers      = signers;
+  trust.signer_count = 1U;
+
+  directory = c_test_package_create(root, "sealed", "acme.tools.saw", "1.0.0");
+  c_test_succeed(concordia_package_seal(NULL, &directory, seed));
+
+  for (i = 0U; i < NEXUS_SIZEOF(covering) / NEXUS_SIZEOF(covering[0]); i++) {
+    signers[0] = c_test_signer(seed, covering[i]);
+    catalog    = concordia_catalog_create(arena);
+    c_test_succeed(concordia_catalog_package_add(catalog, &directory, &trust));
+    C_TEST_REQUIRE(concordia_catalog_issues_get(catalog).count == 0U);
+    C_TEST_REQUIRE(concordia_catalog_package_count(catalog) == 1U && concordia_catalog_package_get(catalog, 0U)->is_signed);
+  }
+
+  /* A second signer that covers the package is found after one that does not. */
+  signers[0]         = c_test_signer(other, "acme.*");
+  signers[1]         = c_test_signer(seed, "acme.*");
+  trust.signer_count = 2U;
+  catalog            = concordia_catalog_create(arena);
+  c_test_succeed(concordia_catalog_package_add(catalog, &directory, &trust));
+  C_TEST_REQUIRE(concordia_catalog_package_count(catalog) == 1U);
+  trust.signer_count = 1U;
+
+  for (i = 0U; i < NEXUS_SIZEOF(outside) / NEXUS_SIZEOF(outside[0]); i++) {
+    signers[0] = c_test_signer(seed, outside[i]);
+    c_test_refused(root, arena, &directory, &trust, CIK_UNTRUSTED, "not trusted for \"acme.tools.saw\"", __LINE__);
+  }
+
+  signers[0] = c_test_signer(other, "acme.*");
+  c_test_refused(root, arena, &directory, &trust, CIK_UNTRUSTED, "no trusted key", __LINE__);
+  c_test_refused(root, arena, &directory, &no_one, CIK_UNTRUSTED, "no trusted key", __LINE__);
+  /* allow_unsigned accepts a package without a signature, not one whose signature nobody vouches for. */
+  c_test_refused(root, arena, &directory, &anyone, CIK_UNTRUSTED, "no trusted key", __LINE__);
+
+  signers[0] = c_test_signer(seed, "acme.*");
+
+  /* One byte of a file, then of the manifest, then of the signature. */
+  c_test_file_write(&directory, "data/table.txt", "datA");
+  c_test_refused(root, arena, &directory, &trust, CIK_REJECTED_MANIFEST, "\"data/table.txt\" differs from its hash", __LINE__);
+  c_test_file_write(&directory, "data/table.txt", C_TEST_DATA);
+
+  /* The manifest reads as before but for one letter of the name. */
+  path = c_test_path(&directory, "concordia.json");
+  c_test_succeed(nexus_filesystem_text_read_allocated(&path, &text, NULL));
+  letter    = text + (nexus_strings_string_find(text, "Base") - text);
+  letter[0] = 'C';
+  c_test_file_write(&directory, "concordia.json", text);
+  nexus_memory_deallocate(text);
+  c_test_refused(root, arena, &directory, &trust, CIK_UNTRUSTED, "no trusted key", __LINE__);
+
+  c_test_succeed(concordia_package_seal(NULL, &directory, other));
+  signers[0] = c_test_signer(seed, "acme.*");
+  c_test_refused(root, arena, &directory, &trust, CIK_UNTRUSTED, "no trusted key", __LINE__);
+
+  c_test_succeed(concordia_package_seal(NULL, &directory, seed));
+  path = c_test_path(&directory, "concordia.sig");
+  c_test_succeed(nexus_filesystem_bytes_write(&path, seed, sizeof(seed)));
+  c_test_refused(root, arena, &directory, &trust, CIK_UNTRUSTED, "not a 64-byte signature", __LINE__);
+
+  c_test_succeed(nexus_filesystem_file_delete(&path));
+  c_test_refused(root, arena, &directory, &trust, CIK_UNTRUSTED, "not signed", __LINE__);
+  catalog = concordia_catalog_create(arena);
+  c_test_succeed(concordia_catalog_package_add(catalog, &directory, &anyone));
+  C_TEST_REQUIRE(concordia_catalog_package_count(catalog) == 1U && !concordia_catalog_package_get(catalog, 0U)->is_signed);
+}
+
+/* Summary: sealing lists every file, again when repeated, and writes nothing for a package it refuses. */
+static void c_test_seal(const NexusPath *root, NexusDataArena *arena) {
+  static const byte       seed[NEXUS_SIGNATURE_ED25519_PRIVATE_KEY_SIZE] = {1U};
+  ConcordiaSigner         signer;
+  ConcordiaTrust          trust = {NULL, 1U, FALSE};
+  ConcordiaCatalog       *catalog;
+  const ConcordiaPackage *package;
+  NexusPath               directory;
+  NexusPath               path;
+  boolean                 is_present;
+  uint32                  i;
+
+  static const char *const refused[] = {
+      "{", "{\"concordia\":1}", "{" C_TEST_HEAD ",\"patches\":[\"none.json\"]}",
+      "{" C_TEST_HEAD ",\"binary\":\"data/table.txt\"}"};
+
+  signer        = c_test_signer(seed, "base");
+  trust.signers = &signer;
+
+  directory = c_test_package_create(root, "resealed", "base", "1.0.0");
+  c_test_succeed(concordia_package_seal(NULL, &directory, seed));
+  c_test_file_write(&directory, "data/more.txt", "more");
+  c_test_file_write(&directory, "data/table.txt", "changed");
+  c_test_succeed(concordia_package_seal(NULL, &directory, seed));
+
+  catalog = concordia_catalog_create(arena);
+  c_test_succeed(concordia_catalog_package_add(catalog, &directory, &trust));
+  C_TEST_REQUIRE(concordia_catalog_package_count(catalog) == 1U);
+
+  if (concordia_catalog_package_count(catalog) == 1U) {
+    package = concordia_catalog_package_get(catalog, 0U);
+    C_TEST_REQUIRE(nexus_json_member_get(package->manifest, "files")->count == 2U);
+    C_TEST_REQUIRE(nexus_json_member_get(package->manifest, "interfaces") == NULL);
+  }
+
+  for (i = 0U; i < NEXUS_SIZEOF(refused) / NEXUS_SIZEOF(refused[0]); i++) {
+    directory = c_test_package_create(root, "unsealable", "base", "1.0.0");
+    c_test_file_write(&directory, "concordia.json", refused[i]);
+    C_TEST_REQUIRE(concordia_package_seal(NULL, &directory, seed)->code == GLOBAL_NEXUS_JSON_ERROR_REFUSED);
+    path = c_test_path(&directory, "concordia.sig");
+    c_test_succeed(nexus_filesystem_path_exists(&path, &is_present, FALSE));
+    C_TEST_REQUIRE(!is_present);
+  }
+
+  directory = c_test_package_create(root, "seal_link", "base", "1.0.0");
+  path      = c_test_path(&directory, "out");
+  C_TEST_REQUIRE(symlink(root->buffer, path.buffer) == 0);
+  C_TEST_REQUIRE(concordia_package_seal(NULL, &directory, seed)->code == GLOBAL_NEXUS_FILESYSTEM_ERROR_NOT_REGULAR_FILE);
+
+  directory = c_test_path(root, "absent");
+  C_TEST_REQUIRE(concordia_package_seal(NULL, &directory, seed)->code != GLOBAL_NEXUS_ERROR_SUCCESS);
+}
+
 int main(void) {
   NexusDataArena arena;
   NexusPath      root;
@@ -250,6 +411,8 @@ int main(void) {
   c_test_manifest_complete(&root, &arena);
   c_test_files(&root, &arena);
   c_test_retention(&root, &arena);
+  c_test_trust(&root, &arena);
+  c_test_seal(&root, &arena);
 
   c_test_succeed(nexus_filesystem_directory_delete(&root, TRUE));
   nexus_data_arena_release(&arena);
