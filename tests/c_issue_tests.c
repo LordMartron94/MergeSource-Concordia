@@ -48,6 +48,27 @@ static const CTestSentence c_test_sentences[] = {
     {{CIK_LOAD_FAILED, FALSE, FALSE, "a", NULL, NULL, 0U, NULL, NULL, "it refused to start", NULL},
      "Package a failed to load: it refused to start."}};
 
+/* Summary: nothing silences a trust, manifest, load or interface problem, or one that no override addresses. */
+static void c_test_unsilenced(void) {
+  static const ConcordiaIssueKind kinds[] = {CIK_REJECTED_MANIFEST,   CIK_UNTRUSTED,      CIK_DUPLICATE,
+                                             CIK_MISSING_REQUIREMENT, CIK_FIELD_SET_TWICE, CIK_INVALID_PATCH,
+                                             CIK_HOOK_REPLACED_TWICE, CIK_REQUIREMENT_LEFT_OUT, CIK_LOAD_FAILED};
+  ConcordiaOverride               override;
+  ConcordiaIssue                  issue;
+  uint32                          i;
+
+  for (i = 0U; i < (uint32)(NEXUS_SIZEOF(kinds) / NEXUS_SIZEOF(kinds[0])); i++) {
+    nexus_memory_bytes_clear(&issue, NEXUS_SIZEOF(issue));
+    issue.kind            = kinds[i];
+    issue.package         = "a";
+    issue.other           = "b";
+    issue.candidates      = c_test_candidates;
+    issue.candidate_count = 3U;
+    issue.incompatibility = "x";
+    C_TEST_REQUIRE(!concordia_issue_override_get(&issue, &override));
+  }
+}
+
 int main(void) {
   NexusDataArena arena;
   const char    *sentence;
@@ -69,6 +90,7 @@ int main(void) {
     C_TEST_REQUIRE(is_covered[i]);
   }
 
+  c_test_unsilenced();
   nexus_data_arena_release(&arena);
 
   return c_test_failures == 0 ? 0 : 1;

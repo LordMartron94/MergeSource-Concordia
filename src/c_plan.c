@@ -591,6 +591,58 @@ static uint32 c_plan_waivers_check(const CPlan *plan, const boolean *is_loadable
   return plan->node_count;
 }
 
+/* Summary: a package that "number" requires and that cannot load, or the node count. */
+static uint32 c_plan_unmet_find(const CPlan *plan, uint32 number, const boolean *is_loadable) {
+  uint32 i;
+
+  for (i = 0U; i < plan->edge_count; i++) {
+    if (plan->edges[i].kind == OEK_REQUIRES && plan->edges[i].to == number && !is_loadable[plan->edges[i].from]) {
+      return plan->edges[i].from;
+    }
+  }
+
+  for (i = 0U; i < plan->need_count; i++) {
+    const CPlanNeed *need = &plan->needs[i];
+
+    if (need->node == number && c_plan_loadable_provider_find(plan, need->name, is_loadable) == plan->node_count) {
+      return c_plan_provider_find(plan, need->name, 0U);
+    }
+  }
+
+  return plan->node_count;
+}
+
+/*
+Summary: the root cause of a node not loading, found while the node it fails
+  through a waived requirement still counts as loadable. roots holds those found
+  before, the node count for every other node.
+*/
+static uint32 c_plan_root_find(const CPlan *plan, uint32 number, const boolean *is_loadable, const boolean *is_unavailable, const uint32 *roots) {
+  uint32 unmet;
+  uint32 step;
+
+  /* A cycle of requirements has no root: the walk stops within it. */
+  for (step = 0U; step < plan->node_count; step++) {
+    if (roots[number] < plan->node_count) {
+      return roots[number];
+    }
+
+    if (is_unavailable[number]) {
+      break;
+    }
+
+    unmet = c_plan_unmet_find(plan, number, is_loadable);
+
+    if (unmet == plan->node_count) {
+      break;
+    }
+
+    number = unmet;
+  }
+
+  return number;
+}
+
 /* Summary: the waived requirements between two packages that load: the forced order each was held against. */
 static void c_plan_waivers_report(CPlan *plan, const OrdoNodeState *states) {
   uint32 i;
@@ -834,6 +886,7 @@ static uint32 c_plan_unchosen_report(CPlan *plan, const boolean *is_loadable) {
   const char   **candidates;
   uint32         count;
   uint32         provider;
+  uint32         turn;
   uint32         i;
 
   for (i = 0U; i < plan->need_count; i++) {
@@ -847,9 +900,14 @@ static uint32 c_plan_unchosen_report(CPlan *plan, const boolean *is_loadable) {
     candidates = (const char **)nexus_data_arena_allocate(plan->arena, (uint_large)plan->node_count * NEXUS_SIZEOF(*candidates));
     count      = 0U;
 
-    for (provider = c_plan_provider_find(plan, need->name, 0U); provider < plan->node_count;
-         provider = c_plan_provider_find(plan, need->name, provider + 1U)) {
-      candidates[count++] = plan->nodes[provider].identifier;
+    /* Those that can load come first: the first candidate is the one an override is suggested for. */
+    for (turn = 0U; turn < 2U; turn++) {
+      for (provider = c_plan_provider_find(plan, need->name, 0U); provider < plan->node_count;
+           provider = c_plan_provider_find(plan, need->name, provider + 1U)) {
+        if (is_loadable[provider] == (turn == 0U)) {
+          candidates[count++] = plan->nodes[provider].identifier;
+        }
+      }
     }
 
     if (count < 2U) {
@@ -1104,6 +1162,7 @@ const ConcordiaPlan *concordia_plan_compute(NexusDataArena *arena, const Concord
   boolean *is_loadable;
   boolean *is_cyclic;
   uint32  *blockers;
+  uint32  *roots;
   uint32  *order;
   uint32   i;
 
@@ -1131,10 +1190,12 @@ const ConcordiaPlan *concordia_plan_compute(NexusDataArena *arena, const Concord
   c_plan_forced_link(&planning);
   is_unavailable = (boolean *)nexus_data_arena_allocate(&scratch, (uint_large)planning.node_count * NEXUS_SIZEOF(boolean));
   blockers       = (uint32 *)nexus_data_arena_allocate(&scratch, (uint_large)planning.node_count * NEXUS_SIZEOF(uint32));
+  roots          = (uint32 *)nexus_data_arena_allocate(&scratch, (uint_large)planning.node_count * NEXUS_SIZEOF(uint32));
 
   for (i = 0U; i < planning.node_count; i++) {
     is_unavailable[i] = !c_plan_node_link(&planning, i);
     blockers[i]       = planning.node_count;
+    roots[i]          = planning.node_count;
   }
 
   is_loadable = (boolean *)nexus_data_arena_allocate(&scratch, (uint_large)planning.node_count * NEXUS_SIZEOF(boolean));
@@ -1154,6 +1215,7 @@ const ConcordiaPlan *concordia_plan_compute(NexusDataArena *arena, const Concord
     blocked_node = c_plan_waivers_check(&planning, is_loadable, &blocker);
 
     if (blocked_node < planning.node_count) {
+      roots[blocked_node]          = c_plan_root_find(&planning, blocker, is_loadable, is_unavailable, roots);
       is_unavailable[blocked_node] = TRUE;
       blockers[blocked_node]       = blocker;
       continue;
@@ -1190,7 +1252,7 @@ const ConcordiaPlan *concordia_plan_compute(NexusDataArena *arena, const Concord
   for (i = 0U; i < planning.node_count; i++) {
     ConcordiaIssue issue;
     uint32         via   = blockers[i];
-    uint32         cause = i;
+    uint32         cause;
 
     if (ordered.states[i] == ONS_IN_CYCLE) {
       const OrdoCycle *cycle = &ordered.cycles[ordered.cycle_of[i]];
@@ -1213,14 +1275,10 @@ const ConcordiaPlan *concordia_plan_compute(NexusDataArena *arena, const Concord
     }
 
     /* The root cause, past what was left out through a waived requirement. */
-    for (;;) {
-      if (blockers[cause] < planning.node_count) {
-        cause = blockers[cause];
-      } else if (ordered.states[cause] == ONS_BLOCKED) {
-        cause = ordered.causes[cause];
-      } else {
-        break;
-      }
+    cause = ordered.states[i] == ONS_BLOCKED ? ordered.causes[i] : i;
+
+    if (roots[cause] < planning.node_count) {
+      cause = roots[cause];
     }
 
     nexus_memory_bytes_clear(&issue, NEXUS_SIZEOF(issue));

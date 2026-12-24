@@ -480,6 +480,9 @@ static void c_test_forced_order(const NexusPath *root, NexusDataArena *arena) {
   static const CTestPackage       broken[]  = {{"a", "1.0.0", "\"requires\":[{\"id\":\"b\"},{\"id\":\"gone\"}]"},
                                                {"b", "1.0.0", "\"requires\":[{\"id\":\"a\"}]"},
                                                {"c", "1.0.0", "\"requires\":[{\"id\":\"b\"}]"}};
+  static const CTestPackage       through[] = {{"a", "1.0.0", "\"requires\":[{\"id\":\"b\"},{\"id\":\"c\"}]"},
+                                               {"b", "1.0.0", "\"requires\":[{\"id\":\"a\"}]"},
+                                               {"c", "1.0.0", "\"requires\":[{\"id\":\"gone\"}]"}};
   static const CTestPackage       named[]   = {{"a", "1.0.0", "\"requires\":[{\"id\":\"ui\"}]"},
                                                {"b", "1.0.0", "\"requires\":[{\"id\":\"a\"}],\"provides\":[{\"name\":\"ui\"}]"}};
   static const CTestPackage       unmet[]   = {{"a", "1.0.0", "\"requires\":[{\"id\":\"ui\"}]"},
@@ -503,6 +506,10 @@ static void c_test_forced_order(const NexusPath *root, NexusDataArena *arena) {
                          "\nPackage a requires gone, which is missing."
                          "\nPackage b was left out because a was left out."
                          "\nPackage c was left out because b was left out, starting with a.");
+  C_TEST_PLAN_OVERRIDDEN("forced_through", through, three, a_after,
+                         "\nPackage c requires gone, which is missing."
+                         "\nPackage a was left out because b was left out, starting with c."
+                         "\nPackage b was left out because a was left out, starting with c.");
   C_TEST_PLAN_OVERRIDDEN("forced_name", named, both, b_after, C_TEST_WAIVED("a@1.0.0 b@1.0.0", "a", "b, a, b"));
   C_TEST_PLAN_OVERRIDDEN("forced_unmet", unmet, both, b_after,
                          "\nPackage b requires gone, which is missing."
@@ -510,6 +517,146 @@ static void c_test_forced_order(const NexusPath *root, NexusDataArena *arena) {
   C_TEST_PLAN_OVERRIDDEN("forced_against", loose, both, against,
                          "\nPackage a is part of a dependency cycle: a, b, a."
                          "\nPackage b is part of a dependency cycle: a, b, a.");
+}
+
+/*
+One issue a user silences: the packages, all enabled in this order, the issue by
+its kind and package, and the plan once its override is saved and read back.
+silenced is NULL where no override can silence the issue.
+*/
+typedef struct CTestSilence {
+  const char        *name;
+  const CTestPackage packages[3];
+  uint32             package_count;
+  ConcordiaIssueKind kind;
+  const char        *package;
+  const char        *silenced;
+} CTestSilence;
+
+static const ConcordiaIssue *c_test_issue_find(const ConcordiaPlan *plan, ConcordiaIssueKind kind, const char *package) {
+  uint32 i;
+
+  for (i = 0U; i < plan->issues.count; i++) {
+    if (plan->issues.items[i].kind == kind && nexus_strings_string_equals(plan->issues.items[i].package, package)) {
+      return &plan->issues.items[i];
+    }
+  }
+
+  return NULL;
+}
+
+/*
+Summary: the override an issue gives silences it: saved and read back after a
+  restart, the plan loads the package.
+*/
+static void c_test_silenced(const NexusPath *root, NexusDataArena *arena) {
+  static const CTestSilence cases[] = {
+      {"version",
+       {{"a", "1.0.0", "\"requires\":[{\"id\":\"b\",\"version\":\"^2.0.0\"}]"}, {"b", "1.0.0", ""}},
+       2U,
+       CIK_WRONG_VERSION,
+       "a",
+       "b@1.0.0 a@1.0.0\nPackage a requires another version of b, which the profile overrides: ^2.0.0."},
+      {"breaks",
+       {{"a", "1.0.0", ""}, {"b", "1.0.0", C_TEST_CLASH("x", "1.0.0", "breaks", "a", "b")}},
+       2U,
+       CIK_INCOMPATIBLE,
+       "b",
+       "a@1.0.0 b@1.0.0\nPackage b is incompatible with a (x), which the profile overrides: r."},
+      {"exclusive",
+       {{"y", "1.0.0", "\"provides\":[{\"name\":\"ui\",\"exclusive\":true}]"}, {"z", "1.0.0", "\"provides\":[{\"name\":\"ui\"}]"}},
+       2U,
+       CIK_INCOMPATIBLE,
+       "z",
+       "y@1.0.0 z@1.0.0\nPackage z is incompatible with y (ui), which the profile overrides: only one package may provide ui."},
+      {"unchosen",
+       {{"a", "1.0.0", "\"requires\":[{\"id\":\"ui\"}]"},
+        {"b", "1.0.0", "\"requires\":[{\"id\":\"gone\"}],\"provides\":[{\"name\":\"ui\",\"exclusive\":true}]"},
+        {"z", "1.0.0", "\"provides\":[{\"name\":\"ui\"}]"}},
+       3U,
+       CIK_PROVIDER_UNCHOSEN,
+       "a",
+       "z@1.0.0 a@1.0.0\nPackage b requires gone, which is missing."},
+      {"cycle",
+       {{"a", "1.0.0", "\"requires\":[{\"id\":\"b\"}]"}, {"b", "1.0.0", "\"requires\":[{\"id\":\"a\"}]"}},
+       2U,
+       CIK_CYCLE,
+       "a",
+       "a@1.0.0 b@1.0.0\nPackage a is part of a dependency cycle, which the profile overrides: b, a, b."},
+      {"long_cycle",
+       {{"a", "1.0.0", "\"requires\":[{\"id\":\"b\"}]"},
+        {"b", "1.0.0", "\"requires\":[{\"id\":\"c\"}]"},
+        {"c", "1.0.0", "\"requires\":[{\"id\":\"a\"}]"}},
+       3U,
+       CIK_CYCLE,
+       "b",
+       "b@1.0.0 a@1.0.0 c@1.0.0\nPackage b is part of a dependency cycle, which the profile overrides: c, b, c."},
+      {"off_the_cycle",
+       {{"a", "1.0.0", "\"requires\":[{\"id\":\"b\"}]"},
+        {"b", "1.0.0", "\"requires\":[{\"id\":\"a\"},{\"id\":\"c\"}]"},
+        {"c", "1.0.0", "\"requires\":[{\"id\":\"b\"}]"}},
+       3U,
+       CIK_CYCLE,
+       "c",
+       NULL},
+      {"itself", {{"a", "1.0.0", "\"requires\":[{\"id\":\"a\"}]"}}, 1U, CIK_CYCLE, "a", NULL},
+      {"taken", {{"p", "1.0.0", "\"provides\":[{\"name\":\"ui\"}]"}, {"ui", "1.0.0", ""}}, 2U, CIK_INCOMPATIBLE, "ui", NULL}};
+  static const ConcordiaTrust trust = {NULL, 0U, TRUE};
+  uint32                      i;
+  uint32                      at;
+
+  for (i = 0U; i < C_TEST_COUNT(cases); i++) {
+    const CTestSilence     *test = &cases[i];
+    const ConcordiaPlan    *plan;
+    const ConcordiaIssue   *issue;
+    ConcordiaCatalog       *catalog = concordia_catalog_create(arena);
+    ConcordiaProfile        profile;
+    ConcordiaProfile        restarted;
+    ConcordiaOverride       override;
+    NexusPath               directory = c_test_path(root, test->name);
+    NexusPath               saved;
+    const char             *described;
+    boolean                 found = FALSE;
+    boolean                 is_silenceable;
+
+    c_test_succeed(nexus_filesystem_directory_create(&directory));
+    nexus_memory_bytes_clear(&profile, NEXUS_SIZEOF(profile));
+
+    for (at = 0U; at < test->package_count; at++) {
+      NexusPath package_path = c_test_package_write(&directory, &test->packages[at]);
+
+      c_test_succeed(concordia_catalog_package_add(catalog, &package_path, &trust));
+      concordia_profile_enable(arena, &profile, test->packages[at].identifier, NULL);
+    }
+
+    plan  = concordia_plan_compute(arena, catalog, &profile);
+    issue = c_test_issue_find(plan, test->kind, test->package);
+
+    if (issue == NULL) {
+      c_test_failure_report(__FILE__, __LINE__, test->name);
+      continue;
+    }
+
+    is_silenceable = concordia_issue_override_get(issue, &override);
+
+    if (is_silenceable != (test->silenced != NULL)) {
+      c_test_failure_report(__FILE__, __LINE__, test->name);
+    }
+
+    if (!is_silenceable || test->silenced == NULL) {
+      continue;
+    }
+
+    concordia_profile_override_add(arena, &profile, &override);
+    saved = c_test_path(&directory, "profile.json");
+    c_test_succeed(concordia_profile_write(&saved, &profile));
+    c_test_succeed(concordia_profile_read(arena, &saved, &restarted, &found));
+    described = c_test_plan_describe(arena, catalog, concordia_plan_compute(arena, catalog, &restarted));
+
+    if (!found || !nexus_strings_string_equals(described, test->silenced)) {
+      c_test_failure_report(__FILE__, __LINE__, described);
+    }
+  }
 }
 
 typedef struct CTestRange {
@@ -837,6 +984,118 @@ static void c_test_random_clashes(const NexusPath *root, NexusDataArena *arena) 
   }
 }
 
+/* Summary: TRUE when the plan still has this issue in effect. */
+static boolean c_test_issue_stands(const ConcordiaPlan *plan, const ConcordiaIssue *issue) {
+  uint32 i;
+
+  for (i = 0U; i < plan->issues.count; i++) {
+    const ConcordiaIssue *found = &plan->issues.items[i];
+
+    if (found->kind == issue->kind && !found->is_overridden && found->resolved_by == NULL &&
+        nexus_strings_string_equals(found->package, issue->package) && found->other != NULL && issue->other != NULL &&
+        nexus_strings_string_equals(found->other, issue->other) &&
+        (issue->incompatibility == NULL || nexus_strings_string_equals(found->incompatibility, issue->incompatibility))) {
+      return TRUE;
+    }
+  }
+
+  return FALSE;
+}
+
+/*
+Summary: random sets with cycles, ranges, clashes and exclusive names: whatever
+  override an issue gives, adding it silences that issue, and after overriding
+  everything the plan still orders each package after what it requires unless a
+  forced order says otherwise.
+*/
+static void c_test_random_overrides(const NexusPath *root, NexusDataArena *arena) {
+  static const char *const    names[C_TEST_SET_SIZE] = {"a", "b", "c", "d", "e", "f", "g"};
+  static const ConcordiaTrust trust                  = {NULL, 0U, TRUE};
+  NexusRandomGenerator        generator;
+  NexusStringBuilder          builder;
+  NexusPath                   set_directory;
+  NexusPath                   directory;
+  char                        name[32];
+  CTestPackage                package;
+  uint32                      silenced = 0U;
+  uint32                      set;
+  uint32                      turn;
+  uint32                      i;
+
+  nexus_random_generator_initialize_pcg32(&generator, C_TEST_SEED, 3U);
+
+  for (set = 0U; set < C_TEST_SETS; set++) {
+    ConcordiaCatalog *catalog = concordia_catalog_create(arena);
+    ConcordiaProfile  profile;
+
+    (void)nexus_strings_string_format_with_truncation(name, NEXUS_SIZEOF(name), "overrides%u", set);
+    set_directory = c_test_path(root, name);
+    c_test_succeed(nexus_filesystem_directory_create(&set_directory));
+    nexus_memory_bytes_clear(&profile, NEXUS_SIZEOF(profile));
+
+    for (i = 0U; i < C_TEST_SET_SIZE; i++) {
+      builder = nexus_strings_string_builder_create_growable(0U);
+      c_test_succeed(nexus_strings_string_builder_append_formatted(
+          &builder, "\"requires\":[{\"id\":\"%s\",\"version\":\"%s\"}%s]", names[c_test_random(&generator, C_TEST_SET_SIZE)],
+          c_test_random(&generator, 4U) == 0U ? "^2.0.0" : "*", c_test_random(&generator, 4U) == 0U ? ",{\"id\":\"ui\"}" : ""));
+
+      if (c_test_random(&generator, 3U) == 0U) {
+        c_test_succeed(nexus_strings_string_builder_append(&builder, ",\"provides\":[{\"name\":\"ui\",\"exclusive\":true}]"));
+      }
+
+      if (c_test_random(&generator, 3U) == 0U) {
+        c_test_succeed(nexus_strings_string_builder_append_formatted(
+            &builder,
+            ",\"incompatibilities\":[{\"id\":\"%s\",\"version\":\"1.0.0\",\"severity\":\"breaks\",\"reason\":\"r\","
+            "\"parties\":[{\"id\":\"%s\"},{\"id\":\"%s\"}]}]",
+            names[i], names[i], names[c_test_random(&generator, C_TEST_SET_SIZE)]));
+      }
+
+      package.identifier = names[i];
+      package.version    = "1.0.0";
+      package.members    = nexus_strings_string_builder_string_get(&builder);
+      directory          = c_test_package_write(&set_directory, &package);
+      c_test_succeed(concordia_catalog_package_add(catalog, &directory, &trust));
+      concordia_profile_enable(arena, &profile, names[i], NULL);
+      nexus_strings_string_builder_destroy(&builder);
+    }
+
+    /* Each turn silences one issue, the first that has an override. */
+    for (turn = 0U; turn < C_TEST_SET_SIZE * C_TEST_SET_SIZE; turn++) {
+      const ConcordiaPlan *plan = concordia_plan_compute(arena, catalog, &profile);
+      ConcordiaIssue       issue;
+      ConcordiaOverride    override;
+      uint32               before = profile.override_count;
+
+      for (i = 0U; i < plan->issues.count; i++) {
+        issue = plan->issues.items[i];
+
+        if (!issue.is_overridden && issue.resolved_by == NULL && concordia_issue_override_get(&issue, &override)) {
+          break;
+        }
+      }
+
+      if (i == plan->issues.count) {
+        break;
+      }
+
+      concordia_profile_override_add(arena, &profile, &override);
+      plan = concordia_plan_compute(arena, catalog, &profile);
+
+      if (profile.override_count == before || c_test_issue_stands(plan, &issue)) {
+        c_test_failure_report(__FILE__, __LINE__, c_test_plan_describe(arena, catalog, plan));
+        break;
+      }
+
+      silenced++;
+    }
+
+    C_TEST_REQUIRE(turn < C_TEST_SET_SIZE * C_TEST_SET_SIZE);
+  }
+
+  C_TEST_REQUIRE(silenced > C_TEST_SETS);
+}
+
 int main(void) {
   NexusDataArena arena;
   NexusPath      root;
@@ -856,6 +1115,8 @@ int main(void) {
   c_test_ignored_version(&root, &arena);
   c_test_ignored_incompatibility(&root, &arena);
   c_test_forced_order(&root, &arena);
+  c_test_silenced(&root, &arena);
+  c_test_random_overrides(&root, &arena);
   c_test_name_taken(&root, &arena);
   c_test_ranges(&root, &arena);
   c_test_random_sets(&root, &arena);
