@@ -427,6 +427,43 @@ static void c_test_ignored_version(const NexusPath *root, NexusDataArena *arena)
   C_TEST_PLAN_OVERRIDDEN("ignored_other", required, both, other, "b@1.0.0\nPackage a requires another version of b: ^2.0.0.");
 }
 
+/*
+Summary: an ignored incompatibility leaves nothing out and is still reported,
+  as overridden: at any version, at one, or within a range.
+*/
+static void c_test_ignored_incompatibility(const NexusPath *root, NexusDataArena *arena) {
+  static const CTestPackage pair[] = {{"a", "1.0.0", ""},
+                                      {"b", "1.0.0", C_TEST_CLASH("x", "1.2.0", "breaks", "a", "b")},
+                                      {"r", "1.0.0", "\"resolves\":[{\"id\":\"x\"}]"}};
+  static const CTestPackage warned[] = {{"a", "1.0.0", ""}, {"b", "1.0.0", C_TEST_CLASH("x", "1.0.0", "warns", "a", "b")}};
+  static const CTestPackage rivals[] = {{"a", "1.0.0", "\"requires\":[{\"id\":\"ui\"}]"},
+                                        {"y", "1.0.0", "\"provides\":[{\"name\":\"ui\",\"exclusive\":true}]"},
+                                        {"z", "1.0.0", "\"provides\":[{\"name\":\"ui\"}]"}};
+  static const ConcordiaReference both[]     = {{"a", NULL}, {"b", NULL}};
+  static const ConcordiaReference resolved[] = {{"a", NULL}, {"b", NULL}, {"r", NULL}};
+  static const ConcordiaReference three[]    = {{"a", NULL}, {"y", NULL}, {"z", NULL}};
+  static const ConcordiaOverride  any[]      = {{COK_IGNORE_INCOMPATIBILITY, "x", NULL}};
+  static const ConcordiaOverride  one[]      = {{COK_IGNORE_INCOMPATIBILITY, "x", "1.2.0"}};
+  static const ConcordiaOverride  range[]    = {{COK_IGNORE_INCOMPATIBILITY, "x", "^1.0.0"}};
+  static const ConcordiaOverride  stale[]    = {{COK_IGNORE_INCOMPATIBILITY, "x", "1.0.0"},
+                                                {COK_IGNORE_INCOMPATIBILITY, "x", "<1.2.0"},
+                                                {COK_IGNORE_INCOMPATIBILITY, "x", "newest"},
+                                                {COK_IGNORE_INCOMPATIBILITY, "w", NULL}};
+  static const ConcordiaOverride  name[]     = {{COK_IGNORE_INCOMPATIBILITY, "ui", NULL}};
+
+#define C_TEST_IGNORED "a@1.0.0 b@1.0.0\nPackage b is incompatible with a (x), which the profile overrides: r."
+  C_TEST_PLAN_OVERRIDDEN("ignored_any", pair, both, any, C_TEST_IGNORED);
+  C_TEST_PLAN_OVERRIDDEN("ignored_one", pair, both, one, C_TEST_IGNORED);
+  C_TEST_PLAN_OVERRIDDEN("ignored_range", pair, both, range, C_TEST_IGNORED);
+  C_TEST_PLAN_OVERRIDDEN("ignored_stale", pair, both, stale, "a@1.0.0\nPackage b is incompatible with a (x): r.");
+  C_TEST_PLAN_OVERRIDDEN("ignored_resolved", pair, resolved, any,
+                         "a@1.0.0 b@1.0.0 r@1.0.0\nPackage b is incompatible with a (x), resolved by r, which the profile overrides: r.");
+  C_TEST_PLAN_OVERRIDDEN("ignored_warning", warned, both, any, C_TEST_IGNORED);
+  C_TEST_PLAN_OVERRIDDEN("ignored_exclusive", rivals, three, name,
+                         "y@1.0.0 z@1.0.0 a@1.0.0"
+                         "\nPackage z is incompatible with y (ui), which the profile overrides: only one package may provide ui.");
+}
+
 typedef struct CTestRange {
   const char *range;
   const char *version;
@@ -769,6 +806,7 @@ int main(void) {
   c_test_resolved(&root, &arena);
   c_test_exclusive(&root, &arena);
   c_test_ignored_version(&root, &arena);
+  c_test_ignored_incompatibility(&root, &arena);
   c_test_name_taken(&root, &arena);
   c_test_ranges(&root, &arena);
   c_test_random_sets(&root, &arena);

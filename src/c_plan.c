@@ -541,6 +541,41 @@ static boolean c_plan_record_check(const CPlan *plan, const CPlanRecord *record,
 }
 
 /*
+Summary: TRUE when the profile ignores the incompatibility at this version. The
+  override's "other" is one version or a range, or NULL for every version. An
+  exclusive name has no version, NULL, so any of the name's overrides takes it.
+*/
+static boolean c_plan_ignored_check(const CPlan *plan, const char *incompatibility, const NexusSemanticVersion *version) {
+  uint32 i;
+
+  for (i = 0U; i < plan->profile->override_count; i++) {
+    const ConcordiaOverride *override = &plan->profile->overrides[i];
+    NexusSemanticVersion     one;
+    boolean                  holds = FALSE;
+
+    if (override->kind != COK_IGNORE_INCOMPATIBILITY || !nexus_strings_string_equals(override->subject, incompatibility)) {
+      continue;
+    }
+
+    if (override->other == NULL || version == NULL) {
+      return TRUE;
+    }
+
+    if (c_version_parse(override->other, &one)) {
+      holds = one == *version;
+    } else if (!c_version_range_parse(override->other, *version, &holds)) {
+      holds = FALSE;
+    }
+
+    if (holds) {
+      return TRUE;
+    }
+  }
+
+  return FALSE;
+}
+
+/*
 Summary: the first package by identifier that loads, is not switched off and
   resolves the incompatibility at this version, or the node count. An exclusive
   name has no version, NULL, so any range takes it.
@@ -611,7 +646,7 @@ static uint32 c_plan_unchosen_report(CPlan *plan, const boolean *is_loadable) {
     const CPlanNeed *need = &plan->needs[i];
 
     if (!is_loadable[need->node] || !c_plan_exclusive_check(plan, need->name) || c_plan_choice_find(plan, need->name) < plan->node_count ||
-        c_plan_resolver_find(plan, need->name, NULL, is_loadable) < plan->node_count) {
+        c_plan_ignored_check(plan, need->name, NULL) || c_plan_resolver_find(plan, need->name, NULL, is_loadable) < plan->node_count) {
       continue;
     }
 
@@ -688,6 +723,7 @@ static CPlanClash c_plan_clash_find(const CPlan *plan, const boolean *is_loadabl
     const char        *severity = nexus_json_member_text_get(record->entry, C_MEMBER_SEVERITY);
 
     if (!nexus_strings_string_equals(severity, C_SEVERITY_BREAKS) || !c_plan_record_check(plan, record, is_loadable, &found.loser, &found.other) ||
+        c_plan_ignored_check(plan, record->identifier, &record->version) ||
         c_plan_resolver_find(plan, record->identifier, &record->version, is_loadable) < plan->node_count) {
       continue;
     }
@@ -721,7 +757,8 @@ static CPlanClash c_plan_clash_find(const CPlan *plan, const boolean *is_loadabl
         c_plan_clash_consider(plan, &clash, &found);
       }
 
-      if (!c_plan_exclusive_check(plan, name) || c_plan_resolver_find(plan, name, NULL, is_loadable) < plan->node_count) {
+      if (!c_plan_exclusive_check(plan, name) || c_plan_ignored_check(plan, name, NULL) ||
+          c_plan_resolver_find(plan, name, NULL, is_loadable) < plan->node_count) {
         continue;
       }
 
@@ -742,12 +779,13 @@ static CPlanClash c_plan_clash_find(const CPlan *plan, const boolean *is_loadabl
 }
 
 /* Summary: the issue of a clash, for its loser. */
-static void c_plan_clash_report(CPlan *plan, const CPlanClash *clash, boolean is_warning, uint32 resolver) {
+static void c_plan_clash_report(CPlan *plan, const CPlanClash *clash, boolean is_warning, boolean is_overridden, uint32 resolver) {
   ConcordiaIssue issue;
 
   nexus_memory_bytes_clear(&issue, NEXUS_SIZEOF(issue));
   issue.kind            = CIK_INCOMPATIBLE;
   issue.is_warning      = is_warning;
+  issue.is_overridden   = is_overridden;
   issue.package         = plan->nodes[clash->loser].identifier;
   issue.other           = plan->nodes[clash->other].identifier;
   issue.incompatibility = clash->incompatibility;
@@ -767,6 +805,9 @@ static void c_plan_warnings_report(CPlan *plan, const boolean *is_loadable) {
 
   for (i = 0U; i < plan->record_count; i++) {
     const CPlanRecord *record = &plan->records[i];
+    boolean            is_broken;
+    boolean            is_ignored;
+    uint32             resolver;
 
     if (!c_plan_record_check(plan, record, is_loadable, &clash.loser, &clash.other)) {
       continue;
@@ -774,7 +815,12 @@ static void c_plan_warnings_report(CPlan *plan, const boolean *is_loadable) {
 
     clash.incompatibility = record->identifier;
     clash.detail          = nexus_json_member_text_get(record->entry, C_MEMBER_REASON);
-    c_plan_clash_report(plan, &clash, TRUE, c_plan_resolver_find(plan, record->identifier, &record->version, is_loadable));
+    resolver              = c_plan_resolver_find(plan, record->identifier, &record->version, is_loadable);
+    is_ignored            = c_plan_ignored_check(plan, record->identifier, &record->version);
+
+    /* A "breaks" one that nothing resolves loads here only because it is ignored: it was no warning. */
+    is_broken = nexus_strings_string_equals(nexus_json_member_text_get(record->entry, C_MEMBER_SEVERITY), C_SEVERITY_BREAKS);
+    c_plan_clash_report(plan, &clash, !is_broken || resolver < plan->node_count, is_ignored, resolver);
   }
 
   for (i = 0U; i < plan->node_count; i++) {
@@ -782,6 +828,7 @@ static void c_plan_warnings_report(CPlan *plan, const boolean *is_loadable) {
     uint32           count;
     uint32           resolver;
     uint32           at;
+    boolean          is_ignored;
 
     if (!is_loadable[i]) {
       continue;
@@ -796,13 +843,15 @@ static void c_plan_warnings_report(CPlan *plan, const boolean *is_loadable) {
       clash.other = c_plan_keeper_find(plan, name, is_loadable);
       resolver    = c_plan_resolver_find(plan, name, NULL, is_loadable);
 
-      if (clash.other == i || resolver == plan->node_count || !c_plan_exclusive_check(plan, name)) {
+      is_ignored = c_plan_ignored_check(plan, name, NULL);
+
+      if (clash.other == i || (resolver == plan->node_count && !is_ignored) || !c_plan_exclusive_check(plan, name)) {
         continue;
       }
 
       clash.incompatibility = name;
       clash.detail          = c_text_join(plan->arena, C_PLAN_EXCLUSIVE, name, "");
-      c_plan_clash_report(plan, &clash, TRUE, resolver);
+      c_plan_clash_report(plan, &clash, resolver < plan->node_count, is_ignored, resolver);
     }
   }
 }
@@ -911,7 +960,7 @@ const ConcordiaPlan *concordia_plan_compute(NexusDataArena *arena, const Concord
       break;
     }
 
-    c_plan_clash_report(&planning, &clash, FALSE, planning.node_count);
+    c_plan_clash_report(&planning, &clash, FALSE, FALSE, planning.node_count);
     is_unavailable[clash.loser] = TRUE;
   }
 
