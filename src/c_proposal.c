@@ -952,10 +952,6 @@ static void c_proposal_issue_add(CProposal *proposal, const ConcordiaIssue *issu
   c_list_append(proposal->arena, (void **)&proposal->issues, &proposal->issue_count, &proposal->issue_capacity, issue, NEXUS_SIZEOF(*issue));
 }
 
-static boolean c_proposal_text_equals(const char *left, const char *right) {
-  return left == NULL || right == NULL ? left == right : nexus_strings_string_equals(left, right);
-}
-
 /* Summary: adds an issue that is not said yet: two versions of a package can break one rule. */
 static void c_proposal_issue_add_once(CProposal *proposal, const ConcordiaIssue *issue) {
   uint32 i;
@@ -963,8 +959,8 @@ static void c_proposal_issue_add_once(CProposal *proposal, const ConcordiaIssue 
   for (i = 0U; i < proposal->issue_count; i++) {
     const ConcordiaIssue *held = &proposal->issues[i];
 
-    if (held->kind == issue->kind && c_proposal_text_equals(held->package, issue->package) && c_proposal_text_equals(held->other, issue->other) &&
-        c_proposal_text_equals(held->incompatibility, issue->incompatibility) && c_proposal_text_equals(held->detail, issue->detail)) {
+    if (held->kind == issue->kind && c_text_equals(held->package, issue->package) && c_text_equals(held->other, issue->other) &&
+        c_text_equals(held->incompatibility, issue->incompatibility) && c_text_equals(held->detail, issue->detail)) {
       return;
     }
   }

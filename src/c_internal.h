@@ -100,6 +100,9 @@ extern boolean c_version_range_parse(const char *text, NexusSemanticVersion vers
 /* Summary: the three texts as one, in the arena. */
 extern const char *c_text_join(NexusDataArena *arena, const char *before, const char *middle, const char *after);
 
+/* Summary: TRUE when both are NULL or both the same text. */
+extern boolean c_text_equals(const char *left, const char *right);
+
 /*
 Summary: orders elements that begin with a path, or are one, by the path's bytes.
 */

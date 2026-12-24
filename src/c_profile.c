@@ -53,17 +53,8 @@ static const char *c_profile_text_copy(NexusDataArena *arena, const char *text) 
   return nexus_data_arena_text_copy(arena, text, nexus_strings_string_length_get(text));
 }
 
-/* Summary: TRUE when both are NULL or both the same text. */
-static boolean c_profile_text_equals(const char *left, const char *right) {
-  if (left == NULL || right == NULL) {
-    return left == right;
-  }
-
-  return nexus_strings_string_equals(left, right);
-}
-
 static boolean c_profile_override_equals(const ConcordiaOverride *left, const ConcordiaOverride *right) {
-  return left->kind == right->kind && c_profile_text_equals(left->subject, right->subject) && c_profile_text_equals(left->other, right->other);
+  return left->kind == right->kind && c_text_equals(left->subject, right->subject) && c_text_equals(left->other, right->other);
 }
 
 void concordia_profile_enable(NexusDataArena *arena, ConcordiaProfile *profile, const char *identifier, const char *version) {
