@@ -193,6 +193,200 @@ static void c_test_seal_binary(const CTestHost *host, const NexusPath *root) {
   C_TEST_REQUIRE(c_test_constructed == constructed);
 }
 
+#define C_TEST_PACKAGES_MAXIMUM 8U
+
+/* One application run over some packages: what its plugins report, and a loader. */
+typedef struct CTestRun {
+  NexusDataArena    arena;
+  ConcordiaCatalog *catalog;
+  ConcordiaProfile  profile;
+  PPluginLoader    *loader;
+  CTestJournal      journal;
+  CTestProbe        probe;
+
+  char       written[512]; /* What the plugins reported, in order. */
+  uint_large length;
+} CTestRun;
+
+static void c_test_run_note(void *context, const char *event) {
+  CTestRun  *run  = (CTestRun *)context;
+  uint_large size = nexus_strings_string_length_get(event);
+
+  NEXUS_PROGRAM_PRECONDITION_ALWAYS(run->length + size < NEXUS_SIZEOF(run->written), "the journal is full");
+  nexus_memory_bytes_copy(event, run->written + run->length, size);
+  run->length += size;
+}
+
+/* Summary: a run that offers the journal and can look at a plugin's probe. */
+static void c_test_run_create(const CTestHost *host, CTestRun *run, PPluginLoader *loader) {
+  nexus_memory_object_clear(*run);
+  nexus_data_arena_initialize(&run->arena);
+  run->catalog         = concordia_catalog_create(&run->arena);
+  run->loader          = loader != NULL ? loader : c_test_loader_create(host);
+  run->journal.context = run;
+  run->journal.note    = c_test_run_note;
+  PROTEUS_PROVIDE(run->loader, CTestJournal, &run->journal);
+  PROTEUS_REQUIRE(run->loader, CTestProbe, NULL, PROTEUS_OPTIONAL);
+}
+
+static void c_test_run_destroy(CTestRun *run) {
+  proteus_plugin_loader_destroy(run->loader);
+  nexus_data_arena_release(&run->arena);
+}
+
+/* Summary: adds a written package to the run's catalog and enables it. */
+static void c_test_run_add(CTestRun *run, const NexusPath *directory, const char *identifier) {
+  ConcordiaSigner signer;
+  ConcordiaTrust  trust = {NULL, 1U, TRUE};
+
+  signer.identifiers = identifier;
+  c_test_succeed(nexus_signature_ed25519_public_key_get(c_test_seed, signer.public_key));
+  trust.signers = &signer;
+  c_test_succeed(concordia_catalog_package_add(run->catalog, directory, &trust));
+  C_TEST_REQUIRE(concordia_catalog_issues_get(run->catalog).count == 0U);
+  concordia_profile_enable(&run->arena, &run->profile, identifier, NULL);
+}
+
+/* Summary: writes root/scenario/identifier around a plugin, or as data alone when plugin is NULL, seals and adds it. */
+static NexusPath c_test_run_package(const CTestHost *host, CTestRun *run, const NexusPath *root, const char *identifier, const char *plugin,
+                                    const char *members) {
+  NexusPath directory;
+  char      manifest[1024];
+
+  if (plugin != NULL) {
+    directory = c_test_package_write(root, identifier, identifier, "1.0.0", plugin, members);
+  } else {
+    directory = c_test_path(root, identifier);
+    nexus_strings_string_format_with_truncation(
+        manifest, NEXUS_SIZEOF(manifest), "{\"concordia\":1,\"id\":\"%s\",\"name\":\"%s\",\"version\":\"1.0.0\"%s}", identifier, identifier, members);
+    c_test_file_write(&directory, "concordia.json", manifest);
+  }
+
+  c_test_succeed(concordia_package_seal(host->proteus, &directory, c_test_seed));
+  c_test_run_add(run, &directory, identifier);
+
+  return directory;
+}
+
+static ConcordiaSession *c_test_run_start(CTestRun *run, const NexusPath *journal) {
+  const ConcordiaPlan *plan    = concordia_plan_compute(&run->arena, run->catalog, &run->profile);
+  ConcordiaSession    *session = NULL;
+
+  c_test_succeed(concordia_session_start(run->catalog, plan, run->loader, journal, &session));
+
+  return session;
+}
+
+/* Summary: what the greeting that reached a started consumer answers. */
+static int32 c_test_run_probe(CTestRun *run, const ConcordiaSession *session, const char *identifier) {
+  PPlugin *plugin = concordia_session_plugin_get(session, identifier);
+
+  if (plugin == NULL) {
+    return -2;
+  }
+
+  c_test_succeed(PROTEUS_BIND(run->loader, plugin, CTestProbe, &run->probe));
+
+  return run->probe.greeting_build == NULL ? -3 : run->probe.greeting_build(run->probe.context);
+}
+
+static void c_test_run_written_expect(CTestRun *run, const char *expected, int line) {
+  if (!nexus_strings_string_equals(run->written, expected)) {
+    c_test_failure_report(__FILE__, line, run->written);
+  }
+}
+
+#define C_TEST_REQUIRES(id) ",\"requires\":[{\"id\":\"" id "\"}]"
+
+/* Summary: plugins start in plan order and stop in reverse; content alone has nothing to start. */
+static void c_test_session(const CTestHost *host, const NexusPath *root) {
+  NexusPath         directory = c_test_path(root, "session");
+  ConcordiaSession *session;
+  CTestRun          run;
+
+  c_test_run_create(host, &run, NULL);
+  c_test_run_package(host, &run, &directory, "app", C_TEST_PLUGIN_APP, C_TEST_REQUIRES("base"));
+  c_test_run_package(host, &run, &directory, "base", C_TEST_PLUGIN_BASE, "");
+  c_test_run_package(host, &run, &directory, "content", NULL, C_TEST_REQUIRES("app"));
+
+  session = c_test_run_start(&run, NULL);
+  c_test_run_written_expect(&run, "base+ app+ ", __LINE__);
+  C_TEST_REQUIRE(concordia_session_issues_get(session).count == 0U);
+  C_TEST_REQUIRE(concordia_session_plugin_get(session, "base") != NULL);
+  C_TEST_REQUIRE(concordia_session_plugin_get(session, "content") == NULL);
+  C_TEST_REQUIRE(concordia_session_plugin_get(session, "absent") == NULL);
+
+  c_test_succeed(concordia_session_stop(session));
+  c_test_run_written_expect(&run, "base+ app+ app- base- ", __LINE__);
+  c_test_run_destroy(&run);
+}
+
+static int32 c_test_host_greeting_build(void *context) {
+  (void)context;
+
+  return 9;
+}
+
+/* Summary: a consumer is connected to what it requires or uses, the last in load order of several. */
+static void c_test_connection(const CTestHost *host, const NexusPath *root) {
+  static const char *const members[] = {C_TEST_REQUIRES("base") ",\"uses\":[{\"id\":\"other\"}]",
+                                        C_TEST_REQUIRES("other") ",\"uses\":[{\"id\":\"base\"}]", C_TEST_REQUIRES("base")};
+  static const int32       answers[] = {2, 2, 1};
+  static const char *const names[]   = {"connect-uses", "connect-requires", "connect-named"};
+
+  ConcordiaSession *session;
+  CTestGreeting     greeting = {NULL, c_test_host_greeting_build};
+  NexusPath         directory;
+  CTestRun          run;
+  uint32            i;
+
+  /* "other" loads after "base" by its identifier; in the last case nothing names it. */
+  for (i = 0U; i < NEXUS_SIZEOF(members) / NEXUS_SIZEOF(members[0]); i++) {
+    directory = c_test_path(root, names[i]);
+    c_test_run_create(host, &run, NULL);
+    c_test_run_package(host, &run, &directory, "app", C_TEST_PLUGIN_APP, members[i]);
+    c_test_run_package(host, &run, &directory, "base", C_TEST_PLUGIN_BASE, "");
+    c_test_run_package(host, &run, &directory, "other", C_TEST_PLUGIN_OTHER, "");
+    session = c_test_run_start(&run, NULL);
+    C_TEST_REQUIRE(c_test_run_probe(&run, session, "app") == answers[i]);
+    c_test_succeed(concordia_session_stop(session));
+    c_test_run_destroy(&run);
+  }
+
+  /* What the host offers is not connected to a plugin. */
+  directory = c_test_path(root, "connect-host");
+  c_test_run_create(host, &run, NULL);
+  PROTEUS_PROVIDE(run.loader, CTestGreeting, &greeting);
+  c_test_run_package(host, &run, &directory, "app", C_TEST_PLUGIN_APP, C_TEST_REQUIRES("base"));
+  c_test_run_package(host, &run, &directory, "base", C_TEST_PLUGIN_BASE, "");
+  session = c_test_run_start(&run, NULL);
+  C_TEST_REQUIRE(c_test_run_probe(&run, session, "app") == 9);
+  c_test_succeed(concordia_session_stop(session));
+  c_test_run_destroy(&run);
+}
+
+/* Summary: a requirement of a provided name connects to who provides it. The plan is by hand. */
+static void c_test_connection_by_name(const CTestHost *host, const NexusPath *root) {
+  static const uint32 order[] = {1U, 0U};
+
+  NexusPath         directory = c_test_path(root, "connect-name");
+  ConcordiaPlan     plan;
+  ConcordiaSession *session = NULL;
+  CTestRun          run;
+
+  c_test_run_create(host, &run, NULL);
+  c_test_run_package(host, &run, &directory, "app", C_TEST_PLUGIN_APP, C_TEST_REQUIRES("greeter"));
+  c_test_run_package(host, &run, &directory, "other", C_TEST_PLUGIN_OTHER, ",\"provides\":[{\"name\":\"greeter\"}]");
+
+  nexus_memory_object_clear(plan);
+  plan.order = order;
+  plan.count = 2U;
+  c_test_succeed(concordia_session_start(run.catalog, &plan, run.loader, NULL, &session));
+  C_TEST_REQUIRE(c_test_run_probe(&run, session, "app") == 2);
+  c_test_succeed(concordia_session_stop(session));
+  c_test_run_destroy(&run);
+}
+
 int main(void) {
   NexusPath root;
   CTestHost host;
@@ -201,6 +395,9 @@ int main(void) {
   c_test_host_create(&host);
   c_test_trust_apply(&host);
   c_test_seal_binary(&host, &root);
+  c_test_session(&host, &root);
+  c_test_connection(&host, &root);
+  c_test_connection_by_name(&host, &root);
   c_test_host_destroy(&host);
   c_test_succeed(nexus_filesystem_directory_delete(&root, TRUE));
 

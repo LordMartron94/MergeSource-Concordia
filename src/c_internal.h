@@ -19,6 +19,7 @@
 #define C_MEMBER_USES       "uses"
 #define C_MEMBER_AFTER      "after"
 #define C_MEMBER_BEFORE     "before"
+#define C_MEMBER_PROVIDES   "provides"
 
 /* What sealing refuses and a session reports about a binary of another package. */
 #define C_FAULT_IDENTITY "the binary records another identifier or version than the manifest"

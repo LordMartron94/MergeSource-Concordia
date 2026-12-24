@@ -65,7 +65,7 @@ static const CMember c_manifest_members[] = {{"concordia", CMK_FORMAT, TRUE, NUL
                                              {C_MEMBER_USES, CMK_OBJECTS, FALSE, c_reference_members},
                                              {C_MEMBER_AFTER, CMK_STRINGS, FALSE, NULL},
                                              {C_MEMBER_BEFORE, CMK_STRINGS, FALSE, NULL},
-                                             {"provides", CMK_OBJECTS, FALSE, c_provision_members},
+                                             {C_MEMBER_PROVIDES, CMK_OBJECTS, FALSE, c_provision_members},
                                              {"incompatibilities", CMK_OBJECTS, FALSE, c_incompatibility_members},
                                              {"resolves", CMK_OBJECTS, FALSE, c_reference_members},
                                              {C_MEMBER_PATCHES, CMK_STRINGS, FALSE, NULL},
