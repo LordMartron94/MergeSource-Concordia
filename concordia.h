@@ -10,11 +10,10 @@ Description:
   are read-only. Nothing is thread-safe: serialize all use of one catalog and
   what is made from it.
   Built so far: sealing packages, the catalog with local and memory packages,
-  reload and its issues, concordia_issue_format, the profile edits,
+  reload and its issues, concordia_issue_format, profiles and their overrides,
   concordia_plan_compute, concordia_trust_loader_apply, sessions and the
   journal. The other declarations have no definition yet, so calling one fails
-  to link. Of the profile's overrides a plan reads only COK_IGNORE_RESOLVER and
-  COK_CHOOSE_PROVIDER yet.
+  to link.
 Layer: above Nexus, Proteus and Ordo.
 Errors:
   "asserts" in this file means a Nexus precondition: it halts a developer build
@@ -309,12 +308,16 @@ Description:
   none. other is the second package or the name concerned: the requirement, the
   provided name, or the earlier of two packages that set a field or replace a
   hook point, of which package is the later. A CIK_MISSING_REQUIREMENT with no
-  other means that package is enabled and not installed.
+  other means that package is enabled and not installed. A CIK_CYCLE has in other
+  what package requires on the cycle, or NULL when forcing an order cannot
+  take it out.
+  is_overridden says that the profile overrode the problem, so it left nothing
+  out; is_warning stays what it is without the override.
 */
 typedef struct ConcordiaIssue {
   ConcordiaIssueKind kind;
   boolean            is_warning;    /* FALSE: the package is left out */
-  boolean            is_overridden; /* the profile overrode it; nothing was left out */
+  boolean            is_overridden; /* the profile overrode it; it left nothing out */
   const char        *package;
   const char        *other;      /* may be NULL */
   const char *const *candidates; /* CIK_PROVIDER_UNCHOSEN: every provider */
@@ -358,7 +361,7 @@ typedef struct ConcordiaReference {
 } ConcordiaReference;
 
 typedef enum ConcordiaOverrideKind {
-  COK_IGNORE_INCOMPATIBILITY, /* subject: incompatibility id */
+  COK_IGNORE_INCOMPATIBILITY, /* subject: incompatibility id; other: one version or a range, or NULL for every version */
   COK_IGNORE_VERSION,         /* subject: package whose requirement's version range is ignored; other: the requirement */
   COK_IGNORE_RESOLVER,        /* subject: package whose "resolves" is switched off */
   COK_CHOOSE_PROVIDER,        /* subject: provided name; other: package */
@@ -379,9 +382,35 @@ typedef struct ConcordiaProfile {
   uint32                    override_count;
 } ConcordiaProfile;
 
-/* A missing file is not an error: the profile is empty and *out_found FALSE. */
+/*
+A profile file is JSON:
+  {
+    "concordia": 1,
+    "name": "Mine",                                    may be absent
+    "enabled": [ {"id": "alice.magic", "version": "1.2.0"} ],   version may be absent
+    "overrides": [ {"kind": "order-after", "subject": "a", "other": "b"} ]
+  }
+The kinds are "ignore-incompatibility", "ignore-version", "ignore-resolver",
+"choose-provider" and "order-after". "ignore-version", "choose-provider" and
+"order-after" need "other".
+*/
+/*
+Summary: concordia_profile_read reads a profile. A missing file is not an error:
+  the profile is empty and *out_found FALSE.
+Ownership: everything out_profile points to lives in arena.
+Errors: a NULL argument asserts. Returns NEXUS_JSON_ERROR_REFUSED for a file that
+  is not JSON, has another format number, a member or kind that is not above or
+  lacks one that is needed, and an OS error for I/O. out_profile is then empty
+  and *out_found FALSE.
+*/
 extern NEXUS_NODISCARD NexusError *concordia_profile_read(NexusDataArena *arena, const NexusPath *path, ConcordiaProfile *out_profile,
                                                           boolean *out_found);
+/*
+Summary: concordia_profile_write writes a profile, replacing the file.
+Errors: a NULL argument, a reference without an identifier and an override
+  without a subject, or without the "other" its kind needs, assert. Returns
+  NEXUS_JSON_ERROR_REFUSED for a text that is not UTF-8 and an OS error for I/O.
+*/
 extern NEXUS_NODISCARD NexusError *concordia_profile_write(const NexusPath *path, const ConcordiaProfile *profile);
 
 /*
@@ -402,7 +431,16 @@ extern void concordia_profile_disable(NexusDataArena *arena, ConcordiaProfile *p
 extern void concordia_profile_override_add(NexusDataArena *arena, ConcordiaProfile *profile, const ConcordiaOverride *override);
 /* Summary: removes the override equal in kind, subject and other, if there is one. */
 extern void concordia_profile_override_remove(NexusDataArena *arena, ConcordiaProfile *profile, const ConcordiaOverride *override);
-/* The override that would silence this issue; FALSE when none can. */
+/*
+Summary: concordia_issue_override_get gives the override that would silence this
+  issue.
+Returns: FALSE when none can: no override silences a problem of trust, of a
+  manifest, of loading or of an interface. TRUE for a wrong version, an
+  incompatibility, an unchosen provider (the first candidate, which can load
+  where one can) and a cycle whose "other" is set.
+Ownership: the strings in out_override are the issue's.
+Errors: a NULL argument and an unknown kind assert or panic.
+*/
 extern boolean concordia_issue_override_get(const ConcordiaIssue *issue, ConcordiaOverride *out_override);
 
 /* ---------------------------------------------------------------------------- */
@@ -439,6 +477,14 @@ Description:
   COK_CHOOSE_PROVIDER is kept, else the one enabled first. Without that choice,
   what requires the name is left out too. A provided name that is the identifier
   of a package that would load is the same kind of clash between the two.
+  COK_IGNORE_VERSION accepts the version there is for one requirement or use.
+  COK_IGNORE_INCOMPATIBILITY lets every party of an incompatibility, or of an
+  exclusive name, load. Each is reported with is_overridden.
+  COK_ORDER_AFTER orders one enabled package after another, before any "uses",
+  "after" or "before". Where the other requires it, the requirement must still
+  be met and no longer orders the two, which is a CIK_CYCLE with is_overridden.
+  A forced order that runs against a longer chain of requirements, or against
+  another forced order, is a cycle.
 Returns: the plan. Its issues are the catalog's, then what is missing or at a
   wrong version, then clashes and unchosen providers as they are settled, then
   incompatibilities that left nothing out, warnings and resolved ones, then
@@ -525,6 +571,9 @@ Description:
   issue, CIK_LOAD_FAILED, and each one that requires it
   CIK_REQUIREMENT_LEFT_OUT; the rest load. A package without a binary has
   nothing to start.
+  A requirement that a forced order runs against starts later than what requires
+  it: that one is started anyway, not connected to it, and stays started when the
+  later one fails.
   A loader that admits plugins without authentication is given the file after
   Concordia has compared its hash, so a file changed between the two is not
   noticed there.

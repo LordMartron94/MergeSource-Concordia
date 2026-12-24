@@ -9,6 +9,7 @@
 #define C_ISSUE_MISSING         "requires %s, which is missing"
 #define C_ISSUE_ABSENT          "is enabled and missing"
 #define C_ISSUE_USES_VERSION    "uses %s at a version it does not accept, so it loads without it"
+#define C_ISSUE_USES_IGNORED    "uses %s at a version it does not accept"
 #define C_ISSUE_VERSION         "requires another version of %s"
 #define C_ISSUE_CYCLE           "is part of a dependency cycle"
 #define C_ISSUE_INCOMPATIBLE    "is incompatible with %s"
@@ -68,7 +69,14 @@ const char *concordia_issue_format(NexusDataArena *arena, const ConcordiaIssue *
 
     break;
   case CIK_WRONG_VERSION:
-    c_issue_append_check(nexus_strings_string_builder_append_formatted(&builder, issue->is_warning ? C_ISSUE_USES_VERSION : C_ISSUE_VERSION, other));
+    sentence = C_ISSUE_VERSION;
+
+    /* Only a use is a warning, and an overridden one does not load without the package. */
+    if (issue->is_warning) {
+      sentence = issue->is_overridden ? C_ISSUE_USES_IGNORED : C_ISSUE_USES_VERSION;
+    }
+
+    c_issue_append_check(nexus_strings_string_builder_append_formatted(&builder, sentence, other));
     break;
   case CIK_CYCLE:
     c_issue_append_check(nexus_strings_string_builder_append(&builder, C_ISSUE_CYCLE));
@@ -134,4 +142,50 @@ const char *concordia_issue_format(NexusDataArena *arena, const ConcordiaIssue *
   nexus_strings_string_builder_destroy(&builder);
 
   return sentence;
+}
+
+boolean concordia_issue_override_get(const ConcordiaIssue *issue, ConcordiaOverride *out_override) {
+  NEXUS_PROGRAM_PRECONDITION(issue != NULL && out_override != NULL, "concordia_issue_override_get: NULL argument");
+
+  switch (issue->kind) {
+  case CIK_WRONG_VERSION:
+    out_override->kind    = COK_IGNORE_VERSION;
+    out_override->subject = issue->package;
+    out_override->other   = issue->other;
+
+    return issue->other != NULL;
+  case CIK_INCOMPATIBLE:
+    out_override->kind    = COK_IGNORE_INCOMPATIBILITY;
+    out_override->subject = issue->incompatibility;
+    out_override->other   = NULL;
+
+    return issue->incompatibility != NULL;
+  case CIK_PROVIDER_UNCHOSEN:
+    out_override->kind    = COK_CHOOSE_PROVIDER;
+    out_override->subject = issue->other;
+    out_override->other   = issue->candidate_count > 0U ? issue->candidates[0] : NULL;
+
+    return out_override->subject != NULL && out_override->other != NULL;
+  case CIK_CYCLE:
+    /* "other" is what this package requires on the cycle: loaded after it, the requirement no longer orders them. */
+    out_override->kind    = COK_ORDER_AFTER;
+    out_override->subject = issue->other;
+    out_override->other   = issue->package;
+
+    return issue->other != NULL;
+  case CIK_REJECTED_MANIFEST:
+  case CIK_UNTRUSTED:
+  case CIK_DUPLICATE:
+  case CIK_MISSING_REQUIREMENT:
+  case CIK_FIELD_SET_TWICE:
+  case CIK_INVALID_PATCH:
+  case CIK_HOOK_REPLACED_TWICE:
+  case CIK_REQUIREMENT_LEFT_OUT:
+  case CIK_LOAD_FAILED:
+    return FALSE;
+  default:
+    NEXUS_PROGRAM_PANIC("unknown ConcordiaIssueKind %u", (uint32)issue->kind);
+  }
+
+  return FALSE;
 }

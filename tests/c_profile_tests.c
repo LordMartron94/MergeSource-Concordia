@@ -86,12 +86,118 @@ static void c_test_overrides(NexusDataArena *arena) {
   C_TEST_REQUIRE(profile.override_count == 1U);
 }
 
+static boolean c_test_text_is(const char *text, const char *expected) {
+  if (text == NULL || expected == NULL) {
+    return text == expected;
+  }
+
+  return nexus_strings_string_equals(text, expected);
+}
+
+/* Summary: what is written reads back the same, also for an empty profile. */
+static void c_test_round_trip(const NexusPath *root, NexusDataArena *arena) {
+  static const ConcordiaReference enabled[]   = {{"b", "1.0.0"}, {"a", NULL}, {"quote\"d", ""}};
+  static const ConcordiaOverride  overrides[] = {{COK_IGNORE_INCOMPATIBILITY, "x", NULL}, {COK_IGNORE_INCOMPATIBILITY, "y", "^1.0.0"},
+                                                 {COK_IGNORE_VERSION, "a", "b"},          {COK_IGNORE_RESOLVER, "r", NULL},
+                                                 {COK_CHOOSE_PROVIDER, "ui", "p"},        {COK_ORDER_AFTER, "a", "b"}};
+  static const ConcordiaProfile   given       = {"Mine", enabled, 3U, overrides, 6U};
+  ConcordiaProfile                read;
+  NexusPath                       path  = c_test_path(root, "profile.json");
+  boolean                         found = FALSE;
+  uint32                          i;
+
+  c_test_succeed(concordia_profile_write(&path, &given));
+  c_test_succeed(concordia_profile_read(arena, &path, &read, &found));
+  C_TEST_REQUIRE(found);
+  C_TEST_REQUIRE(c_test_text_is(read.name, "Mine"));
+  C_TEST_REQUIRE(read.enabled_count == 3U && read.override_count == 6U);
+
+  if (read.enabled_count != 3U || read.override_count != 6U) {
+    return;
+  }
+
+  for (i = 0U; i < 3U; i++) {
+    C_TEST_REQUIRE(c_test_reference_is(&read, i, enabled[i].identifier, enabled[i].version));
+  }
+
+  for (i = 0U; i < 6U; i++) {
+    C_TEST_REQUIRE(read.overrides[i].kind == overrides[i].kind);
+    C_TEST_REQUIRE(c_test_text_is(read.overrides[i].subject, overrides[i].subject));
+    C_TEST_REQUIRE(c_test_text_is(read.overrides[i].other, overrides[i].other));
+  }
+
+  {
+    ConcordiaProfile empty;
+
+    nexus_memory_bytes_clear(&empty, NEXUS_SIZEOF(empty));
+    c_test_succeed(concordia_profile_write(&path, &empty));
+    c_test_succeed(concordia_profile_read(arena, &path, &read, &found));
+    C_TEST_REQUIRE(found && read.name == NULL && read.enabled_count == 0U && read.override_count == 0U);
+  }
+}
+
+/* Summary: a missing file is an empty profile and no error. */
+static void c_test_absent(const NexusPath *root, NexusDataArena *arena) {
+  ConcordiaProfile read;
+  NexusPath        path  = c_test_path(root, "nothing.json");
+  boolean          found = TRUE;
+
+  read.enabled_count = 7U;
+  c_test_succeed(concordia_profile_read(arena, &path, &read, &found));
+  C_TEST_REQUIRE(!found && read.name == NULL && read.enabled_count == 0U && read.override_count == 0U);
+}
+
+#define C_TEST_OPENING "{\"concordia\":1,"
+
+/* Summary: a malformed profile, an unknown format number or member and an unreadable path are errors. */
+static void c_test_malformed(const NexusPath *root, NexusDataArena *arena) {
+  static const char *const texts[] = {"",
+                                      "[]",
+                                      "{}",
+                                      "{\"concordia\":2}",
+                                      C_TEST_OPENING "\"colour\":1}",
+                                      C_TEST_OPENING "\"name\":1}",
+                                      C_TEST_OPENING "\"enabled\":{}}",
+                                      C_TEST_OPENING "\"enabled\":[1]}",
+                                      C_TEST_OPENING "\"enabled\":[{}]}",
+                                      C_TEST_OPENING "\"enabled\":[{\"id\":\"a\",\"colour\":1}]}",
+                                      C_TEST_OPENING "\"enabled\":[{\"id\":\"a\",\"version\":1}]}",
+                                      C_TEST_OPENING "\"overrides\":[{\"subject\":\"a\"}]}",
+                                      C_TEST_OPENING "\"overrides\":[{\"kind\":\"ignore-resolver\"}]}",
+                                      C_TEST_OPENING "\"overrides\":[{\"kind\":\"ignore-trust\",\"subject\":\"a\"}]}",
+                                      C_TEST_OPENING "\"overrides\":[{\"kind\":\"ignore-version\",\"subject\":\"a\"}]}",
+                                      C_TEST_OPENING "\"overrides\":[{\"kind\":\"choose-provider\",\"subject\":\"a\"}]}",
+                                      C_TEST_OPENING "\"overrides\":[{\"kind\":\"order-after\",\"subject\":\"a\"}]}"};
+  ConcordiaProfile         read;
+  NexusPath                path = c_test_path(root, "bad.json");
+  NexusError              *error;
+  boolean                  found;
+  uint32                   i;
+
+  for (i = 0U; i < (uint32)(NEXUS_SIZEOF(texts) / NEXUS_SIZEOF(texts[0])); i++) {
+    c_test_file_write(root, "bad.json", texts[i]);
+    error = concordia_profile_read(arena, &path, &read, &found);
+
+    if (error->code == GLOBAL_NEXUS_ERROR_SUCCESS) {
+      c_test_failure_report(__FILE__, __LINE__, texts[i]);
+    }
+  }
+
+  error = concordia_profile_read(arena, root, &read, &found);
+  C_TEST_REQUIRE(error->code != GLOBAL_NEXUS_ERROR_SUCCESS);
+}
+
 int main(void) {
   NexusDataArena arena;
+  NexusPath      root;
 
   nexus_data_arena_initialize(&arena);
   c_test_enabled(&arena);
   c_test_overrides(&arena);
+  c_test_succeed(nexus_filesystem_directory_temporary_create("concordia-profile", &root));
+  c_test_round_trip(&root, &arena);
+  c_test_absent(&root, &arena);
+  c_test_malformed(&root, &arena);
   nexus_data_arena_release(&arena);
 
   return c_test_failures == 0 ? 0 : 1;
