@@ -21,6 +21,8 @@ struct ConcordiaSession {
   NexusDataArena arena;
   PPluginLoader *loader;
 
+  const ConcordiaData *data; /* what plugins read */
+
   CSessionEntry *entries; /* in plan order */
   uint32         entry_count;
 
@@ -28,6 +30,13 @@ struct ConcordiaSession {
   uint32          issue_count;
   uint32          issue_capacity;
 };
+
+/* Summary: concordia.values, whose context is the session. */
+static const NexusJson *c_session_field_get(void *context, const char *type, const char *record, const char *field) {
+  const ConcordiaSession *session = (const ConcordiaSession *)context;
+
+  return concordia_data_field_get(session->data, type, record, field);
+}
 
 /* Summary: TRUE when name is the package's identifier or a name it provides. */
 static boolean c_session_package_is_named(const ConcordiaPackage *package, const char *name) {
@@ -406,6 +415,7 @@ static NexusError *c_session_entry_fail(ConcordiaSession *session, uint32 number
 NexusError *concordia_session_start(const ConcordiaCatalog *catalog, const ConcordiaPlan *plan, PPluginLoader *loader, const NexusPath *journal,
                                     ConcordiaSession **out_session) {
   ConcordiaSession *session;
+  ConcordiaValues   values;
   NexusError       *error = NEXUS_PROGRAM_ERROR_SUCCESS();
   NexusError       *stop_error;
   const char       *fault;
@@ -424,6 +434,10 @@ NexusError *concordia_session_start(const ConcordiaCatalog *catalog, const Conco
   for (i = 0U; i < plan->count; i++) {
     session->entries[i].package = concordia_catalog_package_get(catalog, plan->order[i]);
   }
+
+  values.context   = session;
+  values.field_get = c_session_field_get;
+  PROTEUS_PROVIDE(loader, ConcordiaValues, &values);
 
   for (i = 0U; i < plan->count; i++) {
     if (!c_session_requirements_check(session, i, &plan->issues) || !session->entries[i].package->has_binary) {
@@ -459,7 +473,9 @@ NexusError *concordia_session_start(const ConcordiaCatalog *catalog, const Conco
     return error;
   }
 
-  *out_session = session;
+  /* Every plugin has started, so what failed to start patches nothing. */
+  session->data = concordia_data_compute(&session->arena, catalog, plan, session);
+  *out_session  = session;
 
   return NEXUS_PROGRAM_ERROR_SUCCESS();
 }
