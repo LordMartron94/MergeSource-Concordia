@@ -155,8 +155,19 @@ static CDataField *c_data_field_get(ConcordiaData *data, CDataRecord *record, co
   return &record->fields[record->field_count - 1U];
 }
 
-/* Summary: records a step on a field, which leaves it at result. */
+/*
+Summary: records a step on a field, which leaves it at result. Every operation
+  but add and multiply discards the steps before it.
+*/
 static void c_data_step_add(ConcordiaData *data, CDataField *field, const ConcordiaStep *step) {
+  uint32 i;
+
+  if (step->operation != COP_ADD && step->operation != COP_MULTIPLY) {
+    for (i = 0U; i < field->step_count; i++) {
+      field->steps[i].is_superseded = TRUE;
+    }
+  }
+
   c_list_append(data->arena, (void **)&field->steps, &field->step_count, &field->step_capacity, step, NEXUS_SIZEOF(*step));
   field->value = step->result;
 }
@@ -458,4 +469,23 @@ const NexusJson *concordia_data_field_get(const ConcordiaData *data, const char 
   NEXUS_PROGRAM_PRECONDITION(field != NULL, "concordia_data_field_get: NULL field");
 
   return nexus_json_member_get(concordia_data_record_get(data, type, record), field);
+}
+
+const ConcordiaStep *concordia_data_history_get(const ConcordiaData *data, const char *type, const char *record, const char *field,
+                                                uint32 *out_count) {
+  const CDataRecord *found_record;
+  const CDataField  *found = NULL;
+
+  NEXUS_PROGRAM_PRECONDITION(data != NULL && type != NULL && record != NULL && field != NULL && out_count != NULL,
+                             "concordia_data_history_get: NULL argument");
+
+  found_record = c_data_record_find(data, type, record);
+
+  if (found_record != NULL) {
+    found = c_data_field_find(found_record, field);
+  }
+
+  *out_count = found == NULL ? 0U : found->step_count;
+
+  return found == NULL ? NULL : found->steps;
 }

@@ -120,6 +120,71 @@ static void c_test_numbers(NexusDataArena *arena) {
   c_test_value_expect(concordia_data_field_get(data, "weapon", "sword", "exponent"), "1001.0", __LINE__);
 }
 
+/* One step as the tests expect it. */
+typedef struct CTestStep {
+  const char        *package;
+  uint32             index;
+  ConcordiaOperation operation;
+  const char        *operand;
+  const char        *result;
+  boolean            is_superseded;
+} CTestStep;
+
+static void c_test_history_expect(const ConcordiaData *data, const char *record, const char *field, const CTestStep *expected, uint32 count,
+                                  int line) {
+  const ConcordiaStep *steps;
+  uint32               step_count = 0U;
+  uint32               i;
+
+  steps = concordia_data_history_get(data, "weapon", record, field, &step_count);
+
+  if (step_count != count) {
+    c_test_failure_report(__FILE__, line, "another number of steps");
+
+    return;
+  }
+
+  for (i = 0U; i < count; i++) {
+    if (!nexus_strings_string_equals(steps[i].package, expected[i].package) || steps[i].patch_file != NULL || steps[i].index != expected[i].index ||
+        steps[i].operation != expected[i].operation || steps[i].is_superseded != expected[i].is_superseded) {
+      c_test_failure_report(__FILE__, line, expected[i].package);
+    }
+
+    c_test_value_expect(steps[i].operand, expected[i].operand, line);
+    c_test_value_expect(steps[i].result, expected[i].result, line);
+  }
+}
+
+/* Summary: every step on a field is kept, and those a later one discards are marked. */
+static void c_test_history(NexusDataArena *arena) {
+  static const CTestMod mods[] = {
+      {"a", "[" C_TEST_SWORD("{\"damage\":10}") "]"},
+      {"b", "[" C_TEST_FIELD("add", "sword", "damage", "5") "]"},
+      {"c", "[" C_TEST_FIELD("set", "sword", "damage", "20") "," C_TEST_FIELD("multiply", "sword", "damage", "2") "]"},
+      {"d", "[" C_TEST_REMOVE_RECORD("sword") "," C_TEST_SWORD("{\"damage\":1}") "," C_TEST_REMOVE("sword", "damage") "]"}};
+  static const CTestStep before_removal[] = {{"a", 0U, COP_ADD_RECORD, "10", "10", TRUE},
+                                             {"b", 0U, COP_ADD, "5", "15", TRUE},
+                                             {"c", 0U, COP_SET, "20", "20", FALSE},
+                                             {"c", 1U, COP_MULTIPLY, "2", "40", FALSE}};
+  static const CTestStep all[]            = {{"a", 0U, COP_ADD_RECORD, "10", "10", TRUE},
+                                             {"b", 0U, COP_ADD, "5", "15", TRUE},
+                                             {"c", 0U, COP_SET, "20", "20", TRUE},
+                                             {"c", 1U, COP_MULTIPLY, "2", "40", TRUE},
+                                             {"d", 0U, COP_REMOVE_RECORD, "none", "none", TRUE},
+                                             {"d", 1U, COP_ADD_RECORD, "1", "1", TRUE},
+                                             {"d", 2U, COP_REMOVE, "none", "none", FALSE}};
+
+  const ConcordiaData *data  = c_test_data_compute(arena, mods, 3U);
+  uint32               count = 1U;
+
+  c_test_history_expect(data, "sword", "damage", before_removal, 4U, __LINE__);
+  C_TEST_REQUIRE(concordia_data_history_get(data, "weapon", "sword", "weight", &count) == NULL && count == 0U);
+  C_TEST_REQUIRE(concordia_data_history_get(data, "potion", "sword", "damage", &count) == NULL && count == 0U);
+
+  data = c_test_data_compute(arena, mods, 4U);
+  c_test_history_expect(data, "sword", "damage", all, 7U, __LINE__);
+}
+
 int main(void) {
   NexusDataArena arena;
 
@@ -128,6 +193,7 @@ int main(void) {
   c_test_add_record(&arena);
   c_test_field_operations(&arena);
   c_test_numbers(&arena);
+  c_test_history(&arena);
 
   nexus_data_arena_release(&arena);
 
