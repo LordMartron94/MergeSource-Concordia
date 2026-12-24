@@ -445,6 +445,114 @@ static void c_test_failure(const CTestHost *host, const NexusPath *root) {
   c_test_run_destroy(&run);
 }
 
+/* Summary: replaces the first from in a sealed manifest and drops the signature, which no longer fits. */
+static void c_test_manifest_change(const NexusPath *directory, const char *from, const char *to) {
+  NexusDataArena arena;
+  NexusPath      signature = c_test_path(directory, "concordia.sig");
+  const char    *text;
+  const char    *found;
+  char           changed[2048];
+
+  nexus_data_arena_initialize(&arena);
+  text  = c_test_manifest_text(&arena, directory);
+  found = nexus_strings_string_find(text, from);
+  NEXUS_PROGRAM_PRECONDITION_ALWAYS(found != NULL, "the manifest does not say what is to change");
+  nexus_strings_string_format_with_truncation(changed, NEXUS_SIZEOF(changed), "%.*s%s%s", (int32)(found - text), text, to,
+                                              found + nexus_strings_string_length_get(from));
+  c_test_file_write(directory, "concordia.json", changed);
+  c_test_succeed(nexus_filesystem_file_delete(&signature));
+  nexus_data_arena_release(&arena);
+}
+
+/* Summary: a loader that loads anything, so that only Concordia can refuse. */
+static PPluginLoader *c_test_open_loader_create(const CTestHost *host) {
+  PPluginLoaderConfiguration configuration;
+
+  nexus_memory_object_clear(configuration);
+  configuration.security_policy.allow_unauthenticated = TRUE;
+
+  return proteus_plugin_loader_create(host->proteus, configuration);
+}
+
+/* How a package comes to differ from its binary. */
+typedef struct CTestMismatch {
+  const char *scenario;
+  const char *from; /* replaced in the sealed manifest; NULL: a byte is added to the binary */
+  const char *to;
+  const char *identifier;
+  const char *fault;
+  boolean     is_open; /* whether the loader would load anything */
+  int         line;
+} CTestMismatch;
+
+/* Summary: a binary that is not what its manifest says is refused before any of its code runs. */
+static void c_test_mismatches(const CTestHost *host, const NexusPath *root) {
+  static const CTestMismatch cases[] = {
+      {"changed-binary", NULL, NULL, "base", "differs from its hash", TRUE, __LINE__},
+      {"other-identifier", "\"id\":\"base\"", "\"id\":\"wrong\"", "wrong", "another identifier or version", TRUE, __LINE__},
+      {"other-version", "\"version\":\"1.0.0\"", "\"version\":\"1.0.1\"", "base", "another identifier or version", TRUE, __LINE__},
+      {"unknown-identifier", "\"id\":\"base\"", "\"id\":\"wrong\"", "wrong", "base@", FALSE, __LINE__},
+      {"other-interfaces", "test.greeting", "test.greetinx", "base", "interfaces differ", FALSE, __LINE__}};
+
+  ConcordiaSession *session;
+  ConcordiaIssues   issues;
+  NexusPath         scenario;
+  NexusPath         directory;
+  NexusPath         binary;
+  CTestRun          run;
+  uint32            constructed;
+  uint32            i;
+
+  for (i = 0U; i < NEXUS_SIZEOF(cases) / NEXUS_SIZEOF(cases[0]); i++) {
+    scenario  = c_test_path(root, cases[i].scenario);
+    directory = c_test_package_write(&scenario, "package", "base", "1.0.0", C_TEST_PLUGIN_BASE, "");
+    c_test_succeed(concordia_package_seal(host->proteus, &directory, c_test_seed));
+
+    if (cases[i].from != NULL) {
+      c_test_manifest_change(&directory, cases[i].from, cases[i].to);
+    }
+
+    c_test_run_create(host, &run, cases[i].is_open ? c_test_open_loader_create(host) : NULL);
+    c_test_run_add(&run, &directory, cases[i].identifier);
+
+    if (cases[i].from == NULL) {
+      binary = c_test_path(&directory, C_TEST_BINARY);
+      c_test_succeed(nexus_filesystem_bytes_append(&binary, (const byte *)"x", 1U));
+    }
+
+    constructed = c_test_constructed;
+    session     = c_test_run_start(&run, NULL);
+    issues      = concordia_session_issues_get(session);
+
+    if (c_test_constructed != constructed || issues.count != 1U || run.length != 0U ||
+        concordia_session_plugin_get(session, cases[i].identifier) != NULL) {
+      c_test_failure_report(__FILE__, cases[i].line, cases[i].scenario);
+    }
+
+    c_test_issue_expect(issues, 0U, CIK_LOAD_FAILED, cases[i].identifier, NULL, NULL, cases[i].line);
+    c_test_detail_expect(issues, 0U, cases[i].fault, cases[i].line);
+    c_test_succeed(concordia_session_stop(session));
+    c_test_run_destroy(&run);
+  }
+}
+
+/* Summary: the loader trusts a binary's hash only for as long as its admission takes. */
+static void c_test_hash_trust(const CTestHost *host, const NexusPath *root) {
+  static const byte other[NEXUS_HASH_SHA256_SIZE] = {7U};
+  NexusPath         directory                     = c_test_path(root, "hash-trust");
+  ConcordiaSession *session;
+  CTestRun          run;
+
+  c_test_run_create(host, &run, NULL);
+  c_test_run_package(host, &run, &directory, "base", C_TEST_PLUGIN_BASE, "");
+  proteus_plugin_loader_trusted_hash_add(run.loader, other, "base", PROTEUS_VERSION(1, 0, 0));
+  session = c_test_run_start(&run, NULL);
+  C_TEST_REQUIRE(concordia_session_plugin_get(session, "base") != NULL);
+  C_TEST_REQUIRE(proteus_plugin_loader_trusted_hash_count_get(run.loader, "base", PROTEUS_VERSION(1, 0, 0)) == 1U);
+  c_test_succeed(concordia_session_stop(session));
+  c_test_run_destroy(&run);
+}
+
 int main(void) {
   NexusPath root;
   CTestHost host;
@@ -457,6 +565,8 @@ int main(void) {
   c_test_connection(&host, &root);
   c_test_connection_by_name(&host, &root);
   c_test_failure(&host, &root);
+  c_test_mismatches(&host, &root);
+  c_test_hash_trust(&host, &root);
   c_test_host_destroy(&host);
   c_test_succeed(nexus_filesystem_directory_delete(&root, TRUE));
 

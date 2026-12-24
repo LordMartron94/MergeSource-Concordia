@@ -4,7 +4,10 @@
 #include "../concordia.h"
 #include "./c_internal.h"
 
-#define C_SESSION_ROOT ": "
+#define C_SESSION_ROOT            ": "
+#define C_FAULT_QUOTE             "\""
+#define C_FAULT_DIFFERS           "\" differs from its hash"
+#define C_FAULT_INTERFACES_DIFFER "the binary's interfaces differ from the manifest's"
 
 /* One package of the plan. */
 typedef struct CSessionEntry {
@@ -142,33 +145,135 @@ static const char *c_session_error_describe(NexusDataArena *arena, const NexusEr
 }
 
 /*
-Summary: admits, connects and starts the binary of entry number. What is wrong
-  with the package is in out_fault; a plugin that did not start stays in the
-  entry, for the caller to destroy.
+Summary: admits the binary of an entry, trusted on the loader by the manifest's
+  hash for this one admission. What is wrong with it is in out_fault. The file
+  is hashed here too, for a loader that would admit any.
 */
-static void c_session_plugin_start(ConcordiaSession *session, uint32 number, const char **out_fault) {
-  CSessionEntry          *entry   = &session->entries[number];
+static void c_session_plugin_admit(ConcordiaSession *session, CSessionEntry *entry, const char **out_fault) {
   const ConcordiaPackage *package = entry->package;
   const char             *name    = nexus_json_member_text_get(package->manifest, C_MEMBER_BINARY);
-  NexusPath               binary  = nexus_filesystem_path_create(package->directory);
-  NexusError             *refusal;
+  NexusPath               directory;
+  NexusPath               binary;
+  NexusDataArena          scratch;
   NexusError             *error;
+  byte                    listed[NEXUS_HASH_SHA256_SIZE];
   byte                    digest[NEXUS_HASH_SHA256_SIZE];
+  byte                   *bytes = NULL;
+  uint_large              size  = 0U;
+  boolean                 was_trusted;
 
   *out_fault = NULL;
-  nexus_filesystem_path_join(&binary, name);
 
-  if (!nexus_hash_digest_parse(nexus_json_member_text_get(nexus_json_member_get(package->manifest, C_MEMBER_FILES), name), digest,
-                               NEXUS_SIZEOF(digest))) {
+  if (!nexus_hash_digest_parse(nexus_json_member_text_get(nexus_json_member_get(package->manifest, C_MEMBER_FILES), name), listed,
+                               NEXUS_SIZEOF(listed))) {
     NEXUS_PROGRAM_PANIC("a verified package has no digest of its binary");
   }
 
-  proteus_plugin_loader_trusted_hash_add(session->loader, digest, package->identifier, package->version);
-  error = proteus_plugin_loader_plugin_admit(session->loader, &binary, &entry->plugin);
+  directory = nexus_filesystem_path_create(package->directory);
+  binary    = directory;
+  nexus_filesystem_path_join(&binary, name);
+
+  nexus_data_arena_initialize(&scratch);
+  error = c_files_read(&scratch, &directory, name, &bytes, &size);
+
+  if (error->code == GLOBAL_NEXUS_ERROR_SUCCESS) {
+    error = nexus_hash_sha256(bytes, size, digest);
+  }
+
+  nexus_data_arena_release(&scratch);
 
   if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
     *out_fault = c_session_error_describe(&session->arena, error);
 
+    return;
+  }
+
+  if (!nexus_memory_bytes_equal(digest, listed, NEXUS_SIZEOF(digest))) {
+    *out_fault = c_text_join(&session->arena, C_FAULT_QUOTE, name, C_FAULT_DIFFERS);
+
+    return;
+  }
+
+  was_trusted = proteus_plugin_loader_trusted_hash_contains(session->loader, listed, package->identifier, package->version);
+
+  if (!was_trusted) {
+    proteus_plugin_loader_trusted_hash_add(session->loader, listed, package->identifier, package->version);
+  }
+
+  error = proteus_plugin_loader_plugin_admit(session->loader, &binary, &entry->plugin);
+
+  if (!was_trusted) {
+    (void)proteus_plugin_loader_trusted_hash_remove(session->loader, listed, package->identifier, package->version);
+  }
+
+  if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
+    *out_fault = c_session_error_describe(&session->arena, error);
+  }
+}
+
+/* Summary: what the admitted plugin declares against what its manifest says, or NULL. */
+static const char *c_session_plugin_check(ConcordiaSession *session, const CSessionEntry *entry) {
+  const ConcordiaPackage *package  = entry->package;
+  const NexusJson        *recorded = nexus_json_member_get(package->manifest, C_MEMBER_INTERFACES);
+  NexusStringBuilder      declared;
+  NexusStringBuilder      listed;
+  NexusJsonWriter         declared_writer;
+  NexusJsonWriter         listed_writer;
+  NexusError             *error;
+  const char             *fault;
+
+  fault = c_interfaces_identity_check(session->loader, entry->plugin, package->identifier, package->version);
+
+  if (fault != NULL) {
+    return fault;
+  }
+
+  if (recorded == NULL) {
+    return C_FAULT_INTERFACES_DIFFER;
+  }
+
+  /* Both are written the same way, so equal records are equal text. */
+  declared        = nexus_strings_string_builder_create_growable(0U);
+  listed          = nexus_strings_string_builder_create_growable(0U);
+  declared_writer = nexus_json_writer_create(&declared);
+  listed_writer   = nexus_json_writer_create(&listed);
+  c_interfaces_write(&declared_writer, session->loader, entry->plugin);
+  nexus_json_writer_value(&listed_writer, recorded);
+  error = nexus_json_writer_finish(&declared_writer);
+
+  if (error->code == GLOBAL_NEXUS_ERROR_SUCCESS) {
+    error = nexus_json_writer_finish(&listed_writer);
+  }
+
+  if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
+    fault = c_session_error_describe(&session->arena, error);
+  } else if (!nexus_strings_string_equals(nexus_strings_string_builder_string_get(&declared), nexus_strings_string_builder_string_get(&listed))) {
+    fault = C_FAULT_INTERFACES_DIFFER;
+  }
+
+  nexus_strings_string_builder_destroy(&declared);
+  nexus_strings_string_builder_destroy(&listed);
+
+  return fault;
+}
+
+/*
+Summary: admits, checks, connects and starts the binary of entry number. What is
+  wrong with the package is in out_fault; a plugin that did not start stays in
+  the entry, for the caller to destroy.
+*/
+static void c_session_plugin_start(ConcordiaSession *session, uint32 number, const char **out_fault) {
+  CSessionEntry *entry = &session->entries[number];
+  NexusError    *refusal;
+  NexusError    *error;
+
+  c_session_plugin_admit(session, entry, out_fault);
+
+  if (*out_fault == NULL) {
+    *out_fault = c_session_plugin_check(session, entry);
+  }
+
+  if (*out_fault != NULL) {
     return;
   }
 
