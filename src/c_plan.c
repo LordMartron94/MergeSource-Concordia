@@ -11,7 +11,6 @@
 #define C_PLAN_CYCLE_TANGLED   "tangled with "
 #define C_PLAN_CYCLE_SEPARATOR ", "
 #define C_PLAN_NAME_VERSION    "a provided name takes no version range"
-#define C_PLAN_MEMBER_PROVIDES "provides"
 #define C_PLAN_PRIORITY_USES   1U /* a use is tried before the "after" and "before" preferences */
 #define C_PLAN_PRIORITY_ORDER  0U
 
@@ -21,9 +20,10 @@ Ordo breaks ties. The identifier comes first, for c_path_compare.
 */
 typedef struct CPlanNode {
   const char             *identifier;
-  const ConcordiaPackage *package; /* NULL when what the profile enables is not installed */
-  const char             *version; /* the profile's, may be NULL */
-  uint32                  index;   /* in the catalog */
+  const ConcordiaPackage *package;  /* NULL when what the profile enables is not installed */
+  uint32                  position; /* in the profile: the later one loses a clash */
+  const char             *version;  /* the profile's, may be NULL */
+  uint32                  index;    /* in the catalog */
 } CPlanNode;
 
 /* One node's requirement of a provided name. */
@@ -32,6 +32,21 @@ typedef struct CPlanNeed {
   const char *name;
   uint32      provider; /* the node it is ordered after */
 } CPlanNeed;
+
+/* One incompatibility, at the newest version an enabled package declares. */
+typedef struct CPlanRecord {
+  const char          *identifier;
+  NexusSemanticVersion version;
+  const NexusJson     *entry;
+} CPlanRecord;
+
+/* Two packages that cannot both load. */
+typedef struct CPlanClash {
+  uint32      loser; /* the node count when there is none */
+  uint32      other;
+  const char *incompatibility; /* may be NULL */
+  const char *detail;
+} CPlanClash;
 
 typedef struct CPlan {
   NexusDataArena         *arena;
@@ -49,6 +64,10 @@ typedef struct CPlan {
   CPlanNeed *needs;
   uint32     need_count;
   uint32     need_capacity;
+
+  CPlanRecord *records;
+  uint32       record_count;
+  uint32       record_capacity;
 
   ConcordiaIssue *issues;
   uint32          issue_count;
@@ -109,6 +128,7 @@ static void c_plan_nodes_collect(CPlan *plan, const ConcordiaProfile *profile) {
       continue;
     }
 
+    node.position   = i;
     node.identifier = nexus_data_arena_text_copy(plan->arena, reference->identifier, nexus_strings_string_length_get(reference->identifier));
     node.version    = reference->version;
     node.package    = concordia_catalog_package_find(plan->catalog, reference->identifier, reference->version);
@@ -137,7 +157,7 @@ static uint32 c_plan_entries_get(const CPlanNode *node, const char *member, cons
 
 /* Summary: the entry of a package's "provides" for name, or NULL. */
 static const NexusJson *c_plan_provision_find(const ConcordiaPackage *package, const char *name) {
-  const NexusJson *entries = nexus_json_member_get(package->manifest, C_PLAN_MEMBER_PROVIDES);
+  const NexusJson *entries = nexus_json_member_get(package->manifest, C_MEMBER_PROVIDES);
   uint32           i;
 
   for (i = 0U; entries != NULL && i < entries->count; i++) {
@@ -393,6 +413,147 @@ static void c_plan_needs_link(CPlan *plan) {
   }
 }
 
+/* Summary: the incompatibilities the enabled packages declare; of one identifier the newest version, else the first. */
+static void c_plan_records_collect(CPlan *plan) {
+  const NexusJson *entries;
+  CPlanRecord      record;
+  uint32           count;
+  uint32           number;
+  uint32           i;
+  uint32           at;
+
+  for (number = 0U; number < plan->node_count; number++) {
+    if (plan->nodes[number].package == NULL) {
+      continue;
+    }
+
+    count = c_plan_entries_get(&plan->nodes[number], C_MEMBER_INCOMPATIBILITIES, &entries);
+
+    for (i = 0U; i < count; i++) {
+      record.entry      = entries->items[i];
+      record.identifier = nexus_json_member_text_get(record.entry, C_MEMBER_ID);
+
+      /* The version was checked with the manifest, so it parses. */
+      if (!c_version_parse(nexus_json_member_text_get(record.entry, C_MEMBER_VERSION), &record.version)) {
+        NEXUS_PROGRAM_PANIC("an incompatibility version of a verified manifest does not parse");
+      }
+
+      for (at = 0U; at < plan->record_count; at++) {
+        if (nexus_strings_string_equals(plan->records[at].identifier, record.identifier)) {
+          break;
+        }
+      }
+
+      if (at == plan->record_count) {
+        c_list_append(plan->scratch, (void **)&plan->records, &plan->record_count, &plan->record_capacity, &record, NEXUS_SIZEOF(record));
+      } else if (record.version > plan->records[at].version) {
+        plan->records[at] = record;
+      }
+    }
+  }
+}
+
+/*
+Summary: TRUE when every party of a record loads at a version it names and they
+  are two packages or more. out_latest is then the party enabled last and
+  out_earliest the one enabled first.
+*/
+static boolean c_plan_record_check(const CPlan *plan, const CPlanRecord *record, const boolean *is_loadable, uint32 *out_latest,
+                                   uint32 *out_earliest) {
+  const NexusJson *parties  = nexus_json_member_get(record->entry, C_MEMBER_PARTIES);
+  uint32           latest   = plan->node_count;
+  uint32           earliest = plan->node_count;
+  const char      *range;
+  uint32           party;
+  uint32           i;
+
+  for (i = 0U; i < parties->count; i++) {
+    if (!c_plan_reference_check(plan, parties->items[i], &party, &range) || !is_loadable[party]) {
+      return FALSE;
+    }
+
+    if (latest == plan->node_count || plan->nodes[party].position > plan->nodes[latest].position) {
+      latest = party;
+    }
+
+    if (earliest == plan->node_count || plan->nodes[party].position < plan->nodes[earliest].position) {
+      earliest = party;
+    }
+  }
+
+  *out_latest   = latest;
+  *out_earliest = earliest;
+
+  return latest != earliest;
+}
+
+/* Summary: keeps the clash whose loser was enabled first. */
+static void c_plan_clash_consider(const CPlan *plan, CPlanClash *clash, const CPlanClash *found) {
+  if (clash->loser == plan->node_count || plan->nodes[found->loser].position < plan->nodes[clash->loser].position) {
+    *clash = *found;
+  }
+}
+
+/*
+Summary: the next clash among the packages that would load. Settling them in the
+  order their losers were enabled lets a package that loses one take no part in
+  another.
+*/
+static CPlanClash c_plan_clash_find(const CPlan *plan, const boolean *is_loadable) {
+  CPlanClash clash;
+  CPlanClash found;
+  uint32     i;
+
+  clash.loser = plan->node_count;
+
+  for (i = 0U; i < plan->record_count; i++) {
+    const CPlanRecord *record   = &plan->records[i];
+    const char        *severity = nexus_json_member_text_get(record->entry, C_MEMBER_SEVERITY);
+
+    if (!nexus_strings_string_equals(severity, C_SEVERITY_BREAKS) || !c_plan_record_check(plan, record, is_loadable, &found.loser, &found.other)) {
+      continue;
+    }
+
+    found.incompatibility = record->identifier;
+    found.detail          = nexus_json_member_text_get(record->entry, C_MEMBER_REASON);
+    c_plan_clash_consider(plan, &clash, &found);
+  }
+
+  return clash;
+}
+
+/* Summary: the issue of a clash, for its loser. */
+static void c_plan_clash_report(CPlan *plan, const CPlanClash *clash, boolean is_warning) {
+  ConcordiaIssue issue;
+
+  nexus_memory_bytes_clear(&issue, NEXUS_SIZEOF(issue));
+  issue.kind            = CIK_INCOMPATIBLE;
+  issue.is_warning      = is_warning;
+  issue.package         = plan->nodes[clash->loser].identifier;
+  issue.other           = plan->nodes[clash->other].identifier;
+  issue.incompatibility = clash->incompatibility;
+  issue.detail          = clash->detail;
+  c_plan_issue_add(plan, &issue);
+}
+
+/* Summary: the incompatibilities among what loads that left nothing out. */
+static void c_plan_warnings_report(CPlan *plan, const boolean *is_loadable) {
+  CPlanClash clash;
+  uint32     i;
+
+  for (i = 0U; i < plan->record_count; i++) {
+    const CPlanRecord *record = &plan->records[i];
+
+    if (!c_plan_record_check(plan, record, is_loadable, &clash.loser, &clash.other)) {
+      continue;
+    }
+
+    clash.incompatibility = record->identifier;
+    clash.detail          = nexus_json_member_text_get(record->entry, C_MEMBER_REASON);
+    c_plan_clash_report(plan, &clash, TRUE);
+  }
+}
+
 /* Summary: the tangle's one cycle as "a, b, a", saying so when the node is tangled with it without being on it. */
 static const char *c_plan_cycle_describe(const CPlan *plan, const OrdoCycle *cycle, uint32 number) {
   const char *described = plan->nodes[cycle->path[0]].identifier;
@@ -475,7 +636,22 @@ const ConcordiaPlan *concordia_plan_compute(NexusDataArena *arena, const Concord
   }
 
   is_loadable = (boolean *)nexus_data_arena_allocate(&scratch, (uint_large)planning.node_count * NEXUS_SIZEOF(boolean));
-  c_plan_loadable_compute(&planning, is_unavailable, is_loadable);
+  c_plan_records_collect(&planning);
+
+  for (;;) {
+    CPlanClash clash;
+
+    c_plan_loadable_compute(&planning, is_unavailable, is_loadable);
+    clash = c_plan_clash_find(&planning, is_loadable);
+
+    if (clash.loser == planning.node_count) {
+      break;
+    }
+
+    c_plan_clash_report(&planning, &clash, FALSE);
+    is_unavailable[clash.loser] = TRUE;
+  }
+
   c_plan_needs_link(&planning);
 
   graph.node_count    = planning.node_count;
@@ -501,6 +677,8 @@ const ConcordiaPlan *concordia_plan_compute(NexusDataArena *arena, const Concord
       c_plan_issue_add(&planning, &issue);
     }
   }
+
+  c_plan_warnings_report(&planning, is_loadable);
 
   order = (uint32 *)nexus_data_arena_allocate(arena, (uint_large)ordered.count * NEXUS_SIZEOF(uint32));
 

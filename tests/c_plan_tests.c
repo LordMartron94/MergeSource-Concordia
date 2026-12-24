@@ -250,6 +250,51 @@ static void c_test_provided(const NexusPath *root, NexusDataArena *arena) {
   C_TEST_PLAN("used_name", used, a_z, "z@1.0.0 a@1.0.0");
 }
 
+/* One incompatibility of two parties at any version; the arguments are string literals. */
+#define C_TEST_CLASH(id, version, severity, first, second)                                                                                           \
+  "\"incompatibilities\":[{\"id\":\"" id "\",\"version\":\"" version "\",\"severity\":\"" severity "\",\"reason\":\"r\","                            \
+  "\"parties\":[{\"id\":\"" first "\"},{\"id\":\"" second "\"}]}]"
+
+/* Summary: of the parties to a "breaks" incompatibility the one enabled later is left out; a "warns" one leaves nothing out. */
+static void c_test_incompatible(const NexusPath *root, NexusDataArena *arena) {
+  static const CTestPackage pair[] = {
+      {"a", "1.0.0", ""}, {"b", "1.0.0", C_TEST_CLASH("x", "1.0.0", "breaks", "a", "b")}, {"c", "1.0.0", "\"requires\":[{\"id\":\"a\"}]"}};
+  static const ConcordiaReference b_a[]     = {{"b", NULL}, {"a", NULL}, {"c", NULL}};
+  static const ConcordiaReference a_b[]     = {{"a", NULL}, {"b", NULL}, {"c", NULL}};
+  static const CTestPackage       warned[]  = {{"a", "1.0.0", ""}, {"b", "1.0.0", C_TEST_CLASH("x", "1.0.0", "warns", "a", "b")}};
+  static const ConcordiaReference both[]    = {{"a", NULL}, {"b", NULL}};
+  static const CTestPackage       third[]   = {{"a", "1.0.0", ""},
+                                               {"b", "1.0.0", ""},
+                                               {"b", "2.0.0", ""},
+                                               {"z", "1.0.0",
+                                                "\"incompatibilities\":[{\"id\":\"x\",\"version\":\"1.0.0\",\"severity\":\"breaks\",\"reason\":\"r\","
+                                                "\"parties\":[{\"id\":\"a\"},{\"id\":\"b\",\"version\":\"^2.0.0\"}]}]"}};
+  static const ConcordiaReference newer[]   = {{"a", NULL}, {"b", NULL}, {"z", NULL}};
+  static const ConcordiaReference older[]   = {{"a", NULL}, {"b", "1.0.0"}, {"z", NULL}};
+  static const ConcordiaReference silent[]  = {{"a", NULL}, {"b", NULL}};
+  static const CTestPackage       broken[]  = {{"a", "1.0.0", "\"requires\":[{\"id\":\"gone\"}]"},
+                                               {"b", "1.0.0", C_TEST_CLASH("x", "1.0.0", "breaks", "a", "b")}};
+  static const CTestPackage       chain[]   = {{"a", "1.0.0", C_TEST_CLASH("x", "1.0.0", "breaks", "a", "b")},
+                                               {"b", "1.0.0", C_TEST_CLASH("y", "1.0.0", "breaks", "b", "c")},
+                                               {"c", "1.0.0", ""}};
+  static const ConcordiaReference abc[]     = {{"a", NULL}, {"b", NULL}, {"c", NULL}};
+  static const CTestPackage       revised[] = {{"a", "1.0.0", C_TEST_CLASH("x", "1.0.0", "breaks", "a", "b")},
+                                               {"b", "1.0.0", C_TEST_CLASH("x", "1.1.0", "warns", "a", "b")}};
+
+  C_TEST_PLAN("later_a", pair, b_a,
+              "b@1.0.0"
+              "\nPackage a is incompatible with b (x): r."
+              "\nPackage c was left out because a was left out.");
+  C_TEST_PLAN("later_b", pair, a_b, "a@1.0.0 c@1.0.0\nPackage b is incompatible with a (x): r.");
+  C_TEST_PLAN("warns", warned, both, "a@1.0.0 b@1.0.0\nPackage b is incompatible with a (x): r.");
+  C_TEST_PLAN("third_party", third, newer, "a@1.0.0 z@1.0.0\nPackage b is incompatible with a (x): r.");
+  C_TEST_PLAN("out_of_range", third, older, "a@1.0.0 b@1.0.0 z@1.0.0");
+  C_TEST_PLAN("undeclared", third, silent, "a@1.0.0 b@2.0.0");
+  C_TEST_PLAN("party_left_out", broken, both, "b@1.0.0\nPackage a requires gone, which is missing.");
+  C_TEST_PLAN("chain_of_clashes", chain, abc, "a@1.0.0 c@1.0.0\nPackage b is incompatible with a (x): r.");
+  C_TEST_PLAN("newest_record", revised, both, "a@1.0.0 b@1.0.0\nPackage b is incompatible with a (x): r.");
+}
+
 typedef struct CTestRange {
   const char *range;
   const char *version;
@@ -467,6 +512,7 @@ int main(void) {
   c_test_preferences(&root, &arena);
   c_test_cycles(&root, &arena);
   c_test_provided(&root, &arena);
+  c_test_incompatible(&root, &arena);
   c_test_ranges(&root, &arena);
   c_test_random_sets(&root, &arena);
 
