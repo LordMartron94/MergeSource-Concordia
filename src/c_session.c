@@ -35,6 +35,12 @@ struct ConcordiaSession {
 static const NexusJson *c_session_field_get(void *context, const char *type, const char *record, const char *field) {
   const ConcordiaSession *session = (const ConcordiaSession *)context;
 
+  NEXUS_PROGRAM_PRECONDITION(type != NULL && record != NULL && field != NULL, "concordia.values field_get: NULL argument");
+
+  if (session->data == NULL) {
+    return NULL;
+  }
+
   return concordia_data_field_get(session->data, type, record, field);
 }
 

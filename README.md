@@ -104,11 +104,12 @@ NexusError *stopped = concordia_session_stop(session);
 ```
 
 A plugin that fails is an issue in `concordia_session_issues_get` and the rest
-load. If the process dies while a plugin starts, `concordia_journal_read` names
-it on the next run. A package with a binary is sealed with `concordia_seal`,
-which records what the binary declares; the binary must record the package's
-identifier and version. `concordia.h` describes the package format and every
-function.
+load. A plugin that requires `concordia.values` reads patched values through it
+once every plugin has started, and gets NULL while it loads. If the process dies
+while a plugin starts, `concordia_journal_read` names it on the next run. A
+package with a binary is sealed with `concordia_seal`, which records what the
+binary declares; the binary must record the package's identifier and version.
+`concordia.h` describes the package format and every function.
 
 ## Patched data
 

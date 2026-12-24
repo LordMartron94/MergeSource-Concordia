@@ -623,7 +623,11 @@ static void c_test_content_package(const CTestHost *host, CTestRun *run, const N
 #define C_TEST_SWORD_ADD    "[{\"op\":\"add-record\",\"type\":\"weapon\",\"record\":\"sword\",\"value\":{\"damage\":10}}]"
 #define C_TEST_SWORD_SET(n) "[{\"op\":\"set\",\"type\":\"weapon\",\"record\":\"sword\",\"field\":\"damage\",\"value\":" n "}]"
 
-/* Summary: a started plugin reads what another package patched, and nothing from one that failed. */
+/*
+Summary: a plugin reads nothing while it loads. Once started it reads what
+  another package patched, nothing from one that failed, and nothing for a
+  type, record or field that is not there.
+*/
 static void c_test_values(const CTestHost *host, const NexusPath *root) {
   NexusPath         directory = c_test_path(root, "values");
   ConcordiaSession *session;
@@ -638,6 +642,7 @@ static void c_test_values(const CTestHost *host, const NexusPath *root) {
   session = c_test_run_start(&run, NULL);
   plugin  = concordia_session_plugin_get(session, "reader");
   C_TEST_REQUIRE(plugin != NULL);
+  C_TEST_REQUIRE(nexus_strings_string_equals(run.written, "failing+ reader+ none "));
 
   if (plugin != NULL) {
     c_test_succeed(PROTEUS_BIND(run.loader, plugin, CTestReader, &run.reader));
@@ -645,7 +650,10 @@ static void c_test_values(const CTestHost *host, const NexusPath *root) {
     nexus_memory_bytes_clear(run.written, NEXUS_SIZEOF(run.written));
     CTestReader_report(&run.reader, "weapon", "sword", "damage");
     CTestReader_report(&run.reader, "mod", "failing", "damage");
-    C_TEST_REQUIRE(nexus_strings_string_equals(run.written, "12none "));
+    CTestReader_report(&run.reader, "armour", "sword", "damage");
+    CTestReader_report(&run.reader, "weapon", "axe", "damage");
+    CTestReader_report(&run.reader, "weapon", "sword", "weight");
+    C_TEST_REQUIRE(nexus_strings_string_equals(run.written, "12none none none none "));
   }
 
   c_test_succeed(concordia_session_stop(session));

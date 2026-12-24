@@ -1,7 +1,9 @@
 #include <nexus.h>
 #include <proteus_plugin_api.h>
 
-#include "../concordia.h"
+#ifdef C_PLUGIN_READS
+#  include "../concordia.h"
+#endif
 #include "./c_session_interfaces.h"
 
 /*
@@ -62,6 +64,10 @@ static NexusError *c_plugin_load(const ProteusState *state, void **out_user_data
   (void)state;
   *out_user_data = NULL;
   c_plugin_note(C_PLUGIN_IDENTIFIER "+ ");
+
+#ifdef C_PLUGIN_READS
+  c_plugin_report(NULL, "weapon", "sword", "damage");
+#endif
 
 #ifdef C_PLUGIN_CRASHES
   NEXUS_PROGRAM_PANIC("this plugin dies while it starts");
