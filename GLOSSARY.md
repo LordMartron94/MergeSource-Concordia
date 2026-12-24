@@ -21,5 +21,11 @@ A key that an application trusts for one identifier or a namespace.
 Every package an application has added and Concordia has verified.
 _Avoid_: Registry, repository
 
+**Profile**:
+The user's choices: which packages are enabled, at which version, and the overrides.
+
+**Plan**:
+The enabled packages that load, in order, with an issue for each problem.
+
 **Issue**:
 One problem with one package, with a reason. A problem that stops a whole call is an error instead.

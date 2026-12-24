@@ -1,0 +1,427 @@
+#include <nexus.h>
+
+#include "../concordia.h"
+#include "./c_test.h"
+
+#define C_TEST_SEED          463U
+#define C_TEST_SETS          60U
+#define C_TEST_ORDERS        4U
+#define C_TEST_SET_SIZE      7U
+#define C_TEST_ENABLED_MAX   8U
+#define C_TEST_MANIFEST_SIZE 1024U
+
+/* One package of a set; members is what follows "version" in its manifest, or "". */
+typedef struct CTestPackage {
+  const char *identifier;
+  const char *version;
+  const char *members;
+} CTestPackage;
+
+/* Summary: writes the package into its own directory below root and returns that directory. */
+static NexusPath c_test_package_write(const NexusPath *root, const CTestPackage *package) {
+  char      manifest[C_TEST_MANIFEST_SIZE];
+  char      name[256];
+  NexusPath directory;
+
+  (void)nexus_strings_string_format_with_truncation(name, NEXUS_SIZEOF(name), "%s-%s", package->identifier, package->version);
+  directory = c_test_path(root, name);
+  (void)nexus_strings_string_format_with_truncation(manifest, NEXUS_SIZEOF(manifest),
+                                                    "{\"concordia\":1,\"id\":\"%s\",\"name\":\"N\",\"version\":\"%s\"%s%s}", package->identifier,
+                                                    package->version, package->members[0] == '\0' ? "" : ",", package->members);
+  c_test_file_write(&directory, "concordia.json", manifest);
+
+  return directory;
+}
+
+/* Summary: a plan as text: the order as "id@version", then one line per issue. */
+static const char *c_test_plan_describe(NexusDataArena *arena, const ConcordiaCatalog *catalog, const ConcordiaPlan *plan) {
+  NexusStringBuilder      builder = nexus_strings_string_builder_create_growable(0U);
+  const ConcordiaPackage *package;
+  const char             *described;
+  uint32                  i;
+
+  for (i = 0U; i < plan->count; i++) {
+    package = concordia_catalog_package_get(catalog, plan->order[i]);
+    c_test_succeed(nexus_strings_string_builder_append_formatted(&builder, "%s%s@%s", i == 0U ? "" : " ", package->identifier,
+                                                                 nexus_json_member_text_get(package->manifest, "version")));
+  }
+
+  for (i = 0U; i < plan->issues.count; i++) {
+    c_test_succeed(nexus_strings_string_builder_append_formatted(&builder, "\n%s", concordia_issue_format(arena, &plan->issues.items[i])));
+  }
+
+  described = nexus_data_arena_text_copy(arena, nexus_strings_string_builder_string_get(&builder), nexus_strings_string_builder_length_get(&builder));
+  nexus_strings_string_builder_destroy(&builder);
+
+  return described;
+}
+
+/*
+Summary: adds the packages to a catalog, enables the references and requires the
+  plan to read as expected.
+*/
+static void c_test_plan(const NexusPath *root, NexusDataArena *arena, const char *name, const CTestPackage *packages, uint32 package_count,
+                        const ConcordiaReference *enabled, uint32 enabled_count, const char *expected, int line) {
+  static const ConcordiaTrust trust = {NULL, 0U, TRUE};
+  ConcordiaProfile            profile;
+  ConcordiaCatalog           *catalog;
+  NexusPath                   directory;
+  NexusPath                   package_path;
+  const char                 *described;
+  uint32                      i;
+
+  directory = c_test_path(root, name);
+  c_test_succeed(nexus_filesystem_directory_create(&directory));
+  catalog = concordia_catalog_create(arena);
+
+  for (i = 0U; i < package_count; i++) {
+    package_path = c_test_package_write(&directory, &packages[i]);
+    c_test_succeed(concordia_catalog_package_add(catalog, &package_path, &trust));
+  }
+
+  nexus_memory_bytes_clear(&profile, NEXUS_SIZEOF(profile));
+
+  for (i = 0U; i < enabled_count; i++) {
+    concordia_profile_enable(arena, &profile, enabled[i].identifier, enabled[i].version);
+  }
+
+  described = c_test_plan_describe(arena, catalog, concordia_plan_compute(arena, catalog, &profile));
+
+  if (!nexus_strings_string_equals(described, expected)) {
+    c_test_failure_report(__FILE__, line, described);
+  }
+}
+
+#define C_TEST_COUNT(array) ((uint32)(NEXUS_SIZEOF(array) / NEXUS_SIZEOF((array)[0])))
+#define C_TEST_PLAN(name, packages, enabled, expected)                                                                                               \
+  c_test_plan(root, arena, name, packages, C_TEST_COUNT(packages), enabled, C_TEST_COUNT(enabled), expected, __LINE__)
+
+/* Summary: a package follows what it requires, ties go by identifier and only enabled packages are planned. */
+static void c_test_order(const NexusPath *root, NexusDataArena *arena) {
+  static const CTestPackage packages[] = {
+      {"alpha", "1.0.0", "\"requires\":[{\"id\":\"zeta\"}]"}, {"mid", "1.0.0", ""}, {"zeta", "1.0.0", ""}, {"idle", "1.0.0", ""}};
+  static const ConcordiaReference enabled[]  = {{"zeta", NULL}, {"alpha", NULL}, {"mid", NULL}};
+  static const CTestPackage       versions[] = {{"a", "1.0.0", ""}, {"a", "2.0.0", ""}, {"a", "1.5.0", ""}};
+  static const ConcordiaReference newest[]   = {{"a", NULL}};
+  static const ConcordiaReference chosen[]   = {{"a", "1.0.0"}};
+  ConcordiaProfile                empty;
+  const ConcordiaPlan            *plan;
+
+  C_TEST_PLAN("order", packages, enabled, "mid@1.0.0 zeta@1.0.0 alpha@1.0.0");
+  C_TEST_PLAN("newest", versions, newest, "a@2.0.0");
+  C_TEST_PLAN("chosen", versions, chosen, "a@1.0.0");
+
+  nexus_memory_bytes_clear(&empty, NEXUS_SIZEOF(empty));
+  plan = concordia_plan_compute(arena, concordia_catalog_create(arena), &empty);
+  C_TEST_REQUIRE(plan->count == 0U && plan->issues.count == 0U);
+}
+
+/* Summary: a missing requirement leaves the package out, and what requires it names the root cause. */
+static void c_test_missing(const NexusPath *root, NexusDataArena *arena) {
+  static const CTestPackage       chain[]    = {{"a", "1.0.0", "\"requires\":[{\"id\":\"b\"}]"},
+                                                {"c", "1.0.0", "\"requires\":[{\"id\":\"a\"}]"},
+                                                {"d", "1.0.0", "\"requires\":[{\"id\":\"c\"}]"}};
+  static const ConcordiaReference chained[]  = {{"a", NULL}, {"c", NULL}, {"d", NULL}};
+  static const CTestPackage       ranged[]   = {{"a", "1.0.0", "\"requires\":[{\"id\":\"b\",\"version\":\"^1.0.0\"}]"}};
+  static const ConcordiaReference only_a[]   = {{"a", NULL}};
+  static const CTestPackage       disabled[] = {{"a", "1.0.0", "\"requires\":[{\"id\":\"b\"}]"}, {"b", "1.0.0", ""}};
+  static const ConcordiaReference absent[]   = {{"ghost", NULL}, {"a", "9.0.0"}};
+
+  C_TEST_PLAN("chain", chain, chained,
+              "\nPackage a requires b, which is missing."
+              "\nPackage c was left out because a was left out."
+              "\nPackage d was left out because c was left out, starting with a.");
+  C_TEST_PLAN("ranged", ranged, only_a, "\nPackage a requires b, which is missing: ^1.0.0.");
+  C_TEST_PLAN("disabled", disabled, only_a, "\nPackage a requires b, which is missing: it is installed but not enabled.");
+  C_TEST_PLAN("absent", ranged, absent,
+              "\nPackage a is enabled and missing: version 9.0.0 is not installed."
+              "\nPackage ghost is enabled and missing: it is not installed.");
+}
+
+/* Summary: a requirement at another version leaves the package out; a used one only warns. */
+static void c_test_wrong_version(const NexusPath *root, NexusDataArena *arena) {
+  static const CTestPackage       required[] = {{"a", "1.0.0", "\"requires\":[{\"id\":\"b\",\"version\":\"^2.0.0\"}]"},
+                                                {"b", "1.0.0", ""},
+                                                {"b", "2.0.0", ""},
+                                                {"c", "1.0.0", "\"requires\":[{\"id\":\"a\"}]"}};
+  static const ConcordiaReference old[]      = {{"a", NULL}, {"b", "1.0.0"}, {"c", NULL}};
+  static const CTestPackage       used[] = {{"a", "1.0.0", "\"uses\":[{\"id\":\"b\",\"version\":\"^2.0.0\"},{\"id\":\"gone\"}]"}, {"b", "1.0.0", ""}};
+  static const ConcordiaReference both[] = {{"a", NULL}, {"b", NULL}};
+
+  C_TEST_PLAN("required", required, old,
+              "b@1.0.0"
+              "\nPackage a requires another version of b: ^2.0.0."
+              "\nPackage c was left out because a was left out.");
+  C_TEST_PLAN("used", used, both, "a@1.0.0 b@1.0.0\nPackage a uses b at a version it does not accept, so it loads without it: ^2.0.0.");
+}
+
+/* Summary: uses, after and before are honoured, and dropped without an issue when they would close a cycle. */
+static void c_test_preferences(const NexusPath *root, NexusDataArena *arena) {
+  static const CTestPackage       honoured[] = {{"a", "1.0.0", "\"uses\":[{\"id\":\"z\"}],\"after\":[\"y\",\"nobody\"]"},
+                                                {"x", "1.0.0", "\"before\":[\"a\",\"nobody\"]"},
+                                                {"y", "1.0.0", ""},
+                                                {"z", "1.0.0", ""}};
+  static const ConcordiaReference four[]     = {{"a", NULL}, {"x", NULL}, {"y", NULL}, {"z", NULL}};
+  static const CTestPackage       mutual[]   = {{"a", "1.0.0", "\"after\":[\"b\"]"}, {"b", "1.0.0", "\"after\":[\"a\"]"}};
+  static const CTestPackage       required[] = {{"a", "1.0.0", "\"requires\":[{\"id\":\"b\"}]"}, {"b", "1.0.0", "\"after\":[\"a\"]"}};
+  static const CTestPackage       used[]     = {{"a", "1.0.0", "\"after\":[\"b\"]"}, {"b", "1.0.0", "\"uses\":[{\"id\":\"a\"}]"}};
+  static const ConcordiaReference both[]     = {{"b", NULL}, {"a", NULL}};
+
+  C_TEST_PLAN("honoured", honoured, four, "x@1.0.0 y@1.0.0 z@1.0.0 a@1.0.0");
+  C_TEST_PLAN("mutual", mutual, both, "b@1.0.0 a@1.0.0");
+  C_TEST_PLAN("required_wins", required, both, "b@1.0.0 a@1.0.0");
+  C_TEST_PLAN("uses_wins", used, both, "a@1.0.0 b@1.0.0");
+}
+
+/* Summary: a cycle of requirements leaves its members out, and what requires one of them. */
+static void c_test_cycles(const NexusPath *root, NexusDataArena *arena) {
+  static const CTestPackage       pair[]    = {{"a", "1.0.0", "\"requires\":[{\"id\":\"b\"}]"},
+                                               {"b", "1.0.0", "\"requires\":[{\"id\":\"a\"}]"},
+                                               {"c", "1.0.0", "\"requires\":[{\"id\":\"a\"}]"},
+                                               {"d", "1.0.0", ""}};
+  static const ConcordiaReference four[]    = {{"a", NULL}, {"b", NULL}, {"c", NULL}, {"d", NULL}};
+  static const CTestPackage       tangle[]  = {{"a", "1.0.0", "\"requires\":[{\"id\":\"b\"}]"},
+                                               {"b", "1.0.0", "\"requires\":[{\"id\":\"a\"},{\"id\":\"c\"}]"},
+                                               {"c", "1.0.0", "\"requires\":[{\"id\":\"b\"}]"}};
+  static const ConcordiaReference three[]   = {{"a", NULL}, {"b", NULL}, {"c", NULL}};
+  static const CTestPackage       itself[]  = {{"a", "1.0.0", "\"requires\":[{\"id\":\"a\"}]"}};
+  static const ConcordiaReference only_a[]  = {{"a", NULL}};
+  static const CTestPackage       refused[] = {{"a", "1.0.0", ""}, {"bad", "1.0.0", "\"colour\":1"}};
+
+  C_TEST_PLAN("pair", pair, four,
+              "d@1.0.0"
+              "\nPackage a is part of a dependency cycle: a, b, a."
+              "\nPackage b is part of a dependency cycle: a, b, a."
+              "\nPackage c was left out because a was left out.");
+  C_TEST_PLAN("tangle", tangle, three,
+              "\nPackage a is part of a dependency cycle: a, b, a."
+              "\nPackage b is part of a dependency cycle: a, b, a."
+              "\nPackage c is part of a dependency cycle: tangled with a, b, a.");
+  C_TEST_PLAN("itself", itself, only_a, "\nPackage a is part of a dependency cycle: a, a.");
+  C_TEST_PLAN("refused", refused, only_a, "a@1.0.0\nPackage bad was rejected: unknown member \"colour\".");
+}
+
+typedef struct CTestRange {
+  const char *range;
+  const char *version;
+  boolean     holds;
+  int         line;
+} CTestRange;
+
+static const CTestRange  ranges[]    = {{"*", "0.0.1", TRUE, __LINE__},
+                                        {"^1.2.3", "1.2.3", TRUE, __LINE__},
+                                        {"^1.2.3", "1.9.0", TRUE, __LINE__},
+                                        {"^1.2.3", "1.2.2", FALSE, __LINE__},
+                                        {"^1.2.3", "2.0.0", FALSE, __LINE__},
+                                        {"^0.2.0", "0.3.0", TRUE, __LINE__},
+                                        {"=1.2.3", "1.2.3", TRUE, __LINE__},
+                                        {"=1.2.3", "1.2.4", FALSE, __LINE__},
+                                        {">1.2.3", "1.2.3", FALSE, __LINE__},
+                                        {">1.2.3", "1.2.4", TRUE, __LINE__},
+                                        {">=1.2.3", "1.2.3", TRUE, __LINE__},
+                                        {">=1.2.3", "1.2.2", FALSE, __LINE__},
+                                        {"<1.0.0", "0.9.9", TRUE, __LINE__},
+                                        {"<1.0.0", "1.0.0", FALSE, __LINE__},
+                                        {"<=1.0.0", "1.0.0", TRUE, __LINE__},
+                                        {"<=1.0.0", "1.0.1", FALSE, __LINE__},
+                                        {">=1.0.0 <2.0.0", "1.5.0", TRUE, __LINE__},
+                                        {">=1.0.0 <2.0.0", "2.0.0", FALSE, __LINE__},
+                                        {">=1.0.0 <2.0.0", "0.9.0", FALSE, __LINE__},
+                                        {">=1.0.0   <2.0.0", "1.0.0", TRUE, __LINE__}};
+static const char *const malformed[] = {"1.0.0",    "^1.0",     ">= 1.0.0",       "~1.0.0",        "* ",      "^1.0.0 <2.0.0",
+                                        " >=1.0.0", ">=1.0.0 ", ">=1.0.0 *",      "==1.0.0",       "=>1.0.0", "^",
+                                        ">",        ">=01.0.0", ">=1.0.0,<2.0.0", ">=1.0.0<2.0.0", "latest"};
+static const char *const places[]    = {"\"requires\":[{\"id\":\"b\",\"version\":\"%s\"}]", "\"uses\":[{\"id\":\"b\",\"version\":\"%s\"}]",
+                                        "\"resolves\":[{\"id\":\"b\",\"version\":\"%s\"}]",
+                                        ("\"incompatibilities\":[{\"id\":\"x\",\"version\":\"1.0.0\",\"severity\":\"warns\",\"reason\":\"r\","
+                                         "\"parties\":[{\"id\":\"b\",\"version\":\"%s\"}]}]")};
+
+/* Summary: which versions a range accepts, and which ranges reject their manifest. */
+static void c_test_ranges(const NexusPath *root, NexusDataArena *arena) {
+  static const ConcordiaReference both[] = {{"a", NULL}, {"b", NULL}};
+  CTestPackage                    packages[2];
+  char                            members[512];
+  char                            expected[256];
+  char                            name[32];
+  uint32                          i;
+
+  for (i = 0U; i < C_TEST_COUNT(ranges); i++) {
+    (void)nexus_strings_string_format_with_truncation(members, NEXUS_SIZEOF(members), places[0], ranges[i].range);
+    packages[0].identifier = "a";
+    packages[0].version    = "1.0.0";
+    packages[0].members    = members;
+    packages[1].identifier = "b";
+    packages[1].version    = ranges[i].version;
+    packages[1].members    = "";
+
+    if (ranges[i].holds) {
+      (void)nexus_strings_string_format_with_truncation(expected, NEXUS_SIZEOF(expected), "b@%s a@1.0.0", ranges[i].version);
+    } else {
+      (void)nexus_strings_string_format_with_truncation(expected, NEXUS_SIZEOF(expected), "b@%s\nPackage a requires another version of b: %s.",
+                                                        ranges[i].version, ranges[i].range);
+    }
+
+    (void)nexus_strings_string_format_with_truncation(name, NEXUS_SIZEOF(name), "range%u", i);
+    c_test_plan(root, arena, name, packages, 2U, both, 2U, expected, ranges[i].line);
+  }
+
+  for (i = 0U; i < C_TEST_COUNT(malformed) * C_TEST_COUNT(places); i++) {
+    (void)nexus_strings_string_format_with_truncation(members, NEXUS_SIZEOF(members), places[i % C_TEST_COUNT(places)],
+                                                      malformed[i / C_TEST_COUNT(places)]);
+    packages[0].identifier = "a";
+    packages[0].version    = "1.0.0";
+    packages[0].members    = members;
+    (void)nexus_strings_string_format_with_truncation(name, NEXUS_SIZEOF(name), "malformed%u", i);
+    c_test_plan(root, arena, name, packages, 1U, both, 0U, "\nPackage a was rejected: \"version\" has the wrong form.", __LINE__);
+  }
+}
+
+static uint32 c_test_random(NexusRandomGenerator *generator, uint32 bound) {
+  uint32 value = 0U;
+
+  c_test_succeed(nexus_random_generator_uint32_bounded_get(generator, bound, &value));
+
+  return value;
+}
+
+/* Summary: the numbers 0 to count - 1 in a random order. */
+static void c_test_shuffle(NexusRandomGenerator *generator, uint32 *numbers, uint32 count) {
+  uint32 i;
+  uint32 at;
+  uint32 kept;
+
+  for (i = 0U; i < count; i++) {
+    numbers[i] = i;
+  }
+
+  for (i = count; i > 1U; i--) {
+    at              = c_test_random(generator, i);
+    kept            = numbers[at];
+    numbers[at]     = numbers[i - 1U];
+    numbers[i - 1U] = kept;
+  }
+}
+
+/*
+Summary: random sets with requirements, uses and orderings give the same plan in
+  any order of adding and enabling, and no package loads before what it requires.
+*/
+static void c_test_random_sets(const NexusPath *root, NexusDataArena *arena) {
+  static const char *const    names[C_TEST_SET_SIZE] = {"a", "b", "c", "d", "e", "f", "g"};
+  static const ConcordiaTrust trust                  = {NULL, 0U, TRUE};
+  NexusRandomGenerator        generator;
+  NexusStringBuilder          builder;
+  NexusPath                   directories[C_TEST_SET_SIZE];
+  NexusPath                   set_directory;
+  char                        name[32];
+  CTestPackage                package;
+
+  ConcordiaProfile     profile;
+  ConcordiaCatalog    *catalog;
+  const ConcordiaPlan *plan;
+  const char          *first = NULL;
+  const char          *described;
+
+  boolean requires_first[C_TEST_SET_SIZE][C_TEST_SET_SIZE];
+  uint32  order[C_TEST_SET_SIZE];
+  uint32  position[C_TEST_SET_SIZE];
+
+  uint32 set;
+  uint32 turn;
+  uint32 i;
+  uint32 j;
+
+  nexus_random_generator_initialize_pcg32(&generator, C_TEST_SEED, 1U);
+
+  for (set = 0U; set < C_TEST_SETS; set++) {
+    (void)nexus_strings_string_format_with_truncation(name, NEXUS_SIZEOF(name), "set%u", set);
+    set_directory = c_test_path(root, name);
+    c_test_succeed(nexus_filesystem_directory_create(&set_directory));
+
+    for (i = 0U; i < C_TEST_SET_SIZE; i++) {
+      uint32 target = c_test_random(&generator, C_TEST_SET_SIZE);
+
+      builder = nexus_strings_string_builder_create_growable(0U);
+      nexus_memory_bytes_clear(requires_first[i], NEXUS_SIZEOF(requires_first[i]));
+      requires_first[i][target] = c_test_random(&generator, 3U) == 0U;
+
+      if (requires_first[i][target]) {
+        c_test_succeed(nexus_strings_string_builder_append_formatted(&builder, "\"requires\":[{\"id\":\"%s\"}],", names[target]));
+      }
+
+      c_test_succeed(nexus_strings_string_builder_append_formatted(
+          &builder, "\"uses\":[{\"id\":\"%s\"}],\"after\":[\"%s\"],\"before\":[\"%s\"]", names[c_test_random(&generator, C_TEST_SET_SIZE)],
+          names[c_test_random(&generator, C_TEST_SET_SIZE)], names[c_test_random(&generator, C_TEST_SET_SIZE)]));
+
+      package.identifier = names[i];
+      package.version    = "1.0.0";
+      package.members    = nexus_strings_string_builder_string_get(&builder);
+      directories[i]     = c_test_package_write(&set_directory, &package);
+      nexus_strings_string_builder_destroy(&builder);
+    }
+
+    for (turn = 0U; turn < C_TEST_ORDERS; turn++) {
+      catalog = concordia_catalog_create(arena);
+      nexus_memory_bytes_clear(&profile, NEXUS_SIZEOF(profile));
+      c_test_shuffle(&generator, order, C_TEST_SET_SIZE);
+
+      for (i = 0U; i < C_TEST_SET_SIZE; i++) {
+        c_test_succeed(concordia_catalog_package_add(catalog, &directories[order[i]], &trust));
+      }
+
+      c_test_shuffle(&generator, order, C_TEST_SET_SIZE);
+
+      for (i = 0U; i < C_TEST_SET_SIZE; i++) {
+        concordia_profile_enable(arena, &profile, names[order[i]], NULL);
+      }
+
+      plan      = concordia_plan_compute(arena, catalog, &profile);
+      described = c_test_plan_describe(arena, catalog, plan);
+
+      if (turn == 0U) {
+        first = described;
+      } else if (!nexus_strings_string_equals(described, first)) {
+        c_test_failure_report(__FILE__, __LINE__, described);
+      }
+
+      for (i = 0U; i < C_TEST_SET_SIZE; i++) {
+        position[i] = C_TEST_SET_SIZE;
+      }
+
+      for (i = 0U; i < plan->count; i++) {
+        const char *identifier = concordia_catalog_package_get(catalog, plan->order[i])->identifier;
+
+        position[identifier[0] - 'a'] = i;
+      }
+
+      for (i = 0U; i < C_TEST_SET_SIZE; i++) {
+        for (j = 0U; j < C_TEST_SET_SIZE; j++) {
+          if (requires_first[i][j] && position[i] != C_TEST_SET_SIZE) {
+            C_TEST_REQUIRE(position[j] < position[i]);
+          }
+        }
+      }
+    }
+  }
+}
+
+int main(void) {
+  NexusDataArena arena;
+  NexusPath      root;
+
+  nexus_data_arena_initialize(&arena);
+  c_test_succeed(nexus_filesystem_directory_temporary_create("concordia", &root));
+
+  c_test_order(&root, &arena);
+  c_test_missing(&root, &arena);
+  c_test_wrong_version(&root, &arena);
+  c_test_preferences(&root, &arena);
+  c_test_cycles(&root, &arena);
+  c_test_ranges(&root, &arena);
+  c_test_random_sets(&root, &arena);
+
+  c_test_succeed(nexus_filesystem_directory_delete(&root, TRUE));
+  nexus_data_arena_release(&arena);
+
+  return c_test_failures == 0 ? 0 : 1;
+}

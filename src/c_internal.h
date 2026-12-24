@@ -15,6 +15,10 @@
 #define C_MEMBER_PATCHES    "patches"
 #define C_MEMBER_INTERFACES "interfaces"
 #define C_MEMBER_FILES      "files"
+#define C_MEMBER_REQUIRES   "requires"
+#define C_MEMBER_USES       "uses"
+#define C_MEMBER_AFTER      "after"
+#define C_MEMBER_BEFORE     "before"
 
 /* A patch file as it was verified, so that the bytes used are those. */
 typedef struct CPatch {
@@ -60,6 +64,14 @@ extern void c_list_append(NexusDataArena *arena, void **items, uint32 *count, ui
 
 /* Summary: reads "major.minor.patch", each at most 65535 and without a leading zero. */
 extern boolean c_version_parse(const char *text, NexusSemanticVersion *out_version);
+
+/*
+Summary: reads a version range: "*", "^x.y.z" (at least that version, same
+  major), or comparisons =, >, >=, < and <= separated by spaces, all of which
+  must hold. FALSE when text is none of these; else out_holds says whether
+  version is in the range.
+*/
+extern boolean c_version_range_parse(const char *text, NexusSemanticVersion version, boolean *out_holds);
 
 /* ---- TEXT ---- */
 

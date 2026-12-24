@@ -6,9 +6,10 @@ that lists every other file by its SHA-256, under one Ed25519 signature. An
 application adds packages to a catalog, and Concordia says of each one it
 refuses why.
 
-So far it seals content-only packages, verifies packages into a catalog and
-words each issue as a sentence. Planning, profiles, proposals, starting plugins
-and patched data are declared in `concordia.h` and not built yet.
+So far it seals content-only packages, verifies packages into a catalog, plans
+the load order of the enabled ones and words each issue as a sentence. Providers
+and incompatibilities, saved profiles, proposals, starting plugins and patched
+data are declared in `concordia.h` and not built yet.
 
 Linux only, with GCC or Clang.
 
@@ -47,8 +48,22 @@ NexusError       *error   = concordia_catalog_directory_add(catalog, &directory,
 
 The error is for what stops the whole call, such as an unreadable directory. A
 problem with one package is an issue in `concordia_catalog_issues_get`, and the
-others are added. `concordia.h` describes the package format and every
-function.
+others are added.
+
+A profile says which packages the user enabled, and a plan says which of them
+load and in what order:
+
+```c
+ConcordiaProfile profile = {0};
+concordia_profile_enable(&arena, &profile, "com.me.hello", NULL);
+const ConcordiaPlan *plan = concordia_plan_compute(&arena, catalog, &profile);
+```
+
+`plan->order` holds catalog indices, first to load first, and `plan->issues`
+says why each other enabled package was left out.
+`concordia_plan_packages_example` takes the arguments of the listing example,
+then the identifiers to enable. `concordia.h` describes the package format and
+every function.
 
 ## Dependencies and build
 
