@@ -9,9 +9,9 @@ refuses why.
 So far it seals packages, verifies them into a catalog, loads the user's local
 packages and the application's in-memory ones, reads them again on request,
 plans the load order of the enabled ones, with provided names and
-incompatibilities, starts their plugins through Proteus and words each issue
-as a sentence. Saved profiles, proposals and patched data are declared in
-`concordia.h` and not built yet.
+incompatibilities, starts their plugins through Proteus, words each issue as a
+sentence and saves the user's profile with its overrides. Proposals and patched
+data are declared in `concordia.h` and not built yet.
 
 Linux only, with GCC or Clang.
 
@@ -79,6 +79,19 @@ says why each other enabled package was left out. Of two packages that clash, th
 one enabled later is left out, until an enabled package resolves the clash.
 `concordia_plan_packages_example` takes the arguments of the listing example,
 then the identifiers to enable.
+
+A user can override an issue. It is then still reported, with `is_overridden`,
+and `concordia_profile_write` and `_read` keep the choice:
+
+```c
+ConcordiaOverride override;
+if (concordia_issue_override_get(&plan->issues.items[0], &override)) {
+  concordia_profile_override_add(&arena, &profile, &override);
+}
+NexusError *saved = concordia_profile_write(&path, &profile);
+```
+
+No override silences a trust or interface check.
 
 A session starts the planned plugins through a Proteus loader that the
 application created and offered its interfaces on:

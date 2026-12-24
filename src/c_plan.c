@@ -42,6 +42,15 @@ typedef struct CPlanRecord {
   const NexusJson     *entry;
 } CPlanRecord;
 
+/*
+A requirement that a forced order runs against: "to" still needs "from" but no
+longer follows it.
+*/
+typedef struct CPlanWaiver {
+  uint32 from;
+  uint32 to;
+} CPlanWaiver;
+
 /* Two packages that cannot both load. */
 typedef struct CPlanClash {
   uint32      loser; /* the node count when there is none */
@@ -67,6 +76,10 @@ typedef struct CPlan {
   CPlanNeed *needs;
   uint32     need_count;
   uint32     need_capacity;
+
+  CPlanWaiver *waivers;
+  uint32       waiver_count;
+  uint32       waiver_capacity;
 
   CPlanRecord *records;
   uint32       record_count;
@@ -116,6 +129,66 @@ static uint32 c_plan_node_find(const CPlan *plan, const char *identifier) {
   }
 
   return i;
+}
+
+/* Summary: TRUE when the profile has an override of kind on subject, and on other when that is not NULL. */
+static boolean c_plan_override_check(const CPlan *plan, ConcordiaOverrideKind kind, const char *subject, const char *other) {
+  uint32 i;
+
+  for (i = 0U; i < plan->profile->override_count; i++) {
+    const ConcordiaOverride *override = &plan->profile->overrides[i];
+
+    if (override->kind == kind && nexus_strings_string_equals(override->subject, subject) &&
+        (other == NULL || (override->other != NULL && nexus_strings_string_equals(override->other, other)))) {
+      return TRUE;
+    }
+  }
+
+  return FALSE;
+}
+
+/* Summary: TRUE when the profile forces node "later" to load after node "earlier". */
+static boolean c_plan_forced_check(const CPlan *plan, uint32 later, uint32 earlier) {
+  return later != earlier && c_plan_override_check(plan, COK_ORDER_AFTER, plan->nodes[later].identifier, plan->nodes[earlier].identifier);
+}
+
+static void c_plan_waiver_add(CPlan *plan, uint32 needed, uint32 dependent) {
+  CPlanWaiver waiver;
+
+  waiver.from = needed;
+  waiver.to   = dependent;
+  c_list_append(plan->scratch, (void **)&plan->waivers, &plan->waiver_count, &plan->waiver_capacity, &waiver, NEXUS_SIZEOF(waiver));
+}
+
+/* Summary: orders dependent after the needed one it requires, unless the profile forces the two the other way round. */
+static void c_plan_requirement_add(CPlan *plan, uint32 needed, uint32 dependent) {
+  if (c_plan_forced_check(plan, needed, dependent)) {
+    c_plan_waiver_add(plan, needed, dependent);
+  } else {
+    c_plan_edge_add(plan, needed, dependent, OEK_REQUIRES, 0U);
+  }
+}
+
+/* Summary: the forced orders between enabled packages, which no preference and no waived requirement runs against. */
+static void c_plan_forced_link(CPlan *plan) {
+  uint32 i;
+
+  for (i = 0U; i < plan->profile->override_count; i++) {
+    const ConcordiaOverride *override = &plan->profile->overrides[i];
+    uint32                   later;
+    uint32                   earlier;
+
+    if (override->kind != COK_ORDER_AFTER || override->other == NULL) {
+      continue;
+    }
+
+    later   = c_plan_node_find(plan, override->subject);
+    earlier = c_plan_node_find(plan, override->other);
+
+    if (later < plan->node_count && earlier < plan->node_count && later != earlier) {
+      c_plan_edge_add(plan, earlier, later, OEK_ORDERS, 0U);
+    }
+  }
 }
 
 /* Summary: one node per enabled identifier, sorted. Of two references to one identifier the first holds. */
@@ -261,6 +334,25 @@ static boolean c_plan_reference_check(const CPlan *plan, const NexusJson *entry,
   return is_in_range;
 }
 
+/*
+Summary: reports a version range that does not hold. TRUE when the profile
+  ignores it, so that the requirement or use is met by the version there is.
+*/
+static boolean c_plan_version_report(CPlan *plan, boolean is_use, const char *package, const char *named, const char *detail) {
+  ConcordiaIssue issue;
+
+  nexus_memory_bytes_clear(&issue, NEXUS_SIZEOF(issue));
+  issue.kind          = CIK_WRONG_VERSION;
+  issue.is_warning    = is_use;
+  issue.is_overridden = c_plan_override_check(plan, COK_IGNORE_VERSION, package, named);
+  issue.package       = package;
+  issue.other         = named;
+  issue.detail        = detail;
+  c_plan_issue_add(plan, &issue);
+
+  return issue.is_overridden;
+}
+
 /* Summary: the edges of one node, and what is wrong with what it requires and uses. FALSE when it cannot load. */
 static boolean c_plan_node_link(CPlan *plan, uint32 number) {
   const CPlanNode *node         = &plan->nodes[number];
@@ -288,19 +380,18 @@ static boolean c_plan_node_link(CPlan *plan, uint32 number) {
     named = nexus_json_member_text_get(entries->items[i], C_MEMBER_ID);
 
     if (c_plan_reference_check(plan, entries->items[i], &target, &range)) {
-      c_plan_edge_add(plan, target, number, OEK_REQUIRES, 0U);
-      continue;
-    }
-
-    if (target < plan->node_count) {
-      c_plan_issue_report(plan, CIK_WRONG_VERSION, FALSE, node->package->identifier, named, range);
-      is_available = FALSE;
+      c_plan_requirement_add(plan, target, number);
+    } else if (target < plan->node_count) {
+      if (c_plan_version_report(plan, FALSE, node->package->identifier, named, range)) {
+        c_plan_requirement_add(plan, target, number);
+      } else {
+        is_available = FALSE;
+      }
     } else if (c_plan_provider_find(plan, named, 0U) == plan->node_count) {
       detail = c_plan_missing_describe(plan, named, range);
       c_plan_issue_report(plan, CIK_MISSING_REQUIREMENT, FALSE, node->package->identifier, named, detail);
       is_available = FALSE;
-    } else if (range != NULL) {
-      c_plan_issue_report(plan, CIK_WRONG_VERSION, FALSE, node->package->identifier, named, C_PLAN_NAME_VERSION);
+    } else if (range != NULL && !c_plan_version_report(plan, FALSE, node->package->identifier, named, C_PLAN_NAME_VERSION)) {
       is_available = FALSE;
     } else {
       CPlanNeed need;
@@ -320,12 +411,12 @@ static boolean c_plan_node_link(CPlan *plan, uint32 number) {
     if (c_plan_reference_check(plan, entries->items[i], &target, &range)) {
       c_plan_edge_add(plan, target, number, OEK_PREFERS, C_PLAN_PRIORITY_USES);
     } else if (target < plan->node_count) {
-      c_plan_issue_report(plan, CIK_WRONG_VERSION, TRUE, node->package->identifier, named, range);
+      if (c_plan_version_report(plan, TRUE, node->package->identifier, named, range)) {
+        c_plan_edge_add(plan, target, number, OEK_PREFERS, C_PLAN_PRIORITY_USES);
+      }
     } else if (c_plan_provider_find(plan, named, 0U) < plan->node_count) {
-      if (range == NULL) {
+      if (range == NULL || c_plan_version_report(plan, TRUE, node->package->identifier, named, C_PLAN_NAME_VERSION)) {
         c_plan_providers_follow(plan, named, number);
-      } else {
-        c_plan_issue_report(plan, CIK_WRONG_VERSION, TRUE, node->package->identifier, named, C_PLAN_NAME_VERSION);
       }
     }
   }
@@ -353,12 +444,52 @@ static boolean c_plan_node_link(CPlan *plan, uint32 number) {
   return is_available;
 }
 
+/* Summary: the first provider of name that can load and that the profile does not force after node, or the node count. */
+static uint32 c_plan_supplier_find(const CPlan *plan, const char *name, uint32 node, const boolean *is_loadable) {
+  uint32 i;
+
+  for (i = c_plan_provider_find(plan, name, 0U); i < plan->node_count; i = c_plan_provider_find(plan, name, i + 1U)) {
+    if (is_loadable[i] && !c_plan_forced_check(plan, i, node)) {
+      break;
+    }
+  }
+
+  return i;
+}
+
+/* Summary: TRUE when the profile forces every provider of name after node, so that none can be ordered before it. */
+static boolean c_plan_need_is_waived(const CPlan *plan, const char *name, uint32 node) {
+  uint32 i;
+
+  for (i = c_plan_provider_find(plan, name, 0U); i < plan->node_count; i = c_plan_provider_find(plan, name, i + 1U)) {
+    if (!c_plan_forced_check(plan, i, node)) {
+      break;
+    }
+  }
+
+  return i == plan->node_count;
+}
+
+/* Summary: the first provider of name that can load, or the node count. */
+static uint32 c_plan_loadable_provider_find(const CPlan *plan, const char *name, const boolean *is_loadable) {
+  uint32 i;
+
+  for (i = c_plan_provider_find(plan, name, 0U); i < plan->node_count; i = c_plan_provider_find(plan, name, i + 1U)) {
+    if (is_loadable[i]) {
+      break;
+    }
+  }
+
+  return i;
+}
+
 /*
 Summary: which nodes can load: those with no problem of their own whose every
   requirement can be met by one that can. Each need takes the provider that could
-  load before its node, so these choices close no cycle.
+  load before its node, so these choices close no cycle. A waived requirement is
+  taken as met here and held against the result by c_plan_waivers_check.
 */
-static void c_plan_loadable_compute(CPlan *plan, const boolean *is_unavailable, boolean *is_loadable) {
+static void c_plan_loadable_compute(CPlan *plan, const boolean *is_unavailable, const boolean *is_cyclic, boolean *is_loadable) {
   boolean is_grown;
   boolean is_met;
   uint32  provider;
@@ -371,7 +502,7 @@ static void c_plan_loadable_compute(CPlan *plan, const boolean *is_unavailable, 
     is_grown = FALSE;
 
     for (i = 0U; i < plan->node_count; i++) {
-      if (is_loadable[i] || is_unavailable[i]) {
+      if (is_loadable[i] || is_unavailable[i] || is_cyclic[i]) {
         continue;
       }
 
@@ -390,15 +521,9 @@ static void c_plan_loadable_compute(CPlan *plan, const boolean *is_unavailable, 
           continue;
         }
 
-        for (provider = c_plan_provider_find(plan, need->name, 0U); provider < plan->node_count;
-             provider = c_plan_provider_find(plan, need->name, provider + 1U)) {
-          if (is_loadable[provider]) {
-            break;
-          }
-        }
-
+        provider       = c_plan_supplier_find(plan, need->name, i, is_loadable);
         need->provider = provider;
-        is_met         = is_met && provider < plan->node_count;
+        is_met         = is_met && (provider < plan->node_count || c_plan_need_is_waived(plan, need->name, i));
       }
 
       is_loadable[i] = is_met;
@@ -416,7 +541,7 @@ Summary: the edges of the needs. A node is blocked with the one provider it
   requires, so that is one that can load where there is one; it follows the
   others too where it can.
 */
-static void c_plan_needs_link(CPlan *plan) {
+static void c_plan_needs_link(CPlan *plan, const boolean *is_loadable) {
   uint32 i;
 
   for (i = 0U; i < plan->need_count; i++) {
@@ -424,11 +549,166 @@ static void c_plan_needs_link(CPlan *plan) {
     uint32           provider = need->provider;
 
     if (provider == plan->node_count) {
+      provider = c_plan_loadable_provider_find(plan, need->name, is_loadable);
+    }
+
+    if (provider == plan->node_count) {
       provider = c_plan_provider_find(plan, need->name, 0U);
     }
 
-    c_plan_edge_add(plan, provider, need->node, OEK_REQUIRES, 0U);
+    c_plan_requirement_add(plan, provider, need->node);
     c_plan_providers_follow(plan, need->name, need->node);
+  }
+}
+
+/*
+Summary: the first node that loads although what it requires by a waived
+  requirement does not, and in out_from what it requires; the node count when
+  there is none.
+*/
+static uint32 c_plan_waivers_check(const CPlan *plan, const boolean *is_loadable, uint32 *out_from) {
+  uint32 i;
+
+  for (i = 0U; i < plan->waiver_count; i++) {
+    if (is_loadable[plan->waivers[i].to] && !is_loadable[plan->waivers[i].from]) {
+      *out_from = plan->waivers[i].from;
+
+      return plan->waivers[i].to;
+    }
+  }
+
+  for (i = 0U; i < plan->need_count; i++) {
+    const CPlanNeed *need = &plan->needs[i];
+
+    if (is_loadable[need->node] && c_plan_need_is_waived(plan, need->name, need->node) &&
+        c_plan_loadable_provider_find(plan, need->name, is_loadable) == plan->node_count) {
+      *out_from = c_plan_provider_find(plan, need->name, 0U);
+
+      return need->node;
+    }
+  }
+
+  return plan->node_count;
+}
+
+/* Summary: a package that "number" requires and that cannot load, or the node count. */
+static uint32 c_plan_unmet_find(const CPlan *plan, uint32 number, const boolean *is_loadable) {
+  uint32 i;
+
+  for (i = 0U; i < plan->edge_count; i++) {
+    if (plan->edges[i].kind == OEK_REQUIRES && plan->edges[i].to == number && !is_loadable[plan->edges[i].from]) {
+      return plan->edges[i].from;
+    }
+  }
+
+  for (i = 0U; i < plan->need_count; i++) {
+    const CPlanNeed *need = &plan->needs[i];
+
+    if (need->node == number && c_plan_loadable_provider_find(plan, need->name, is_loadable) == plan->node_count) {
+      return c_plan_provider_find(plan, need->name, 0U);
+    }
+  }
+
+  return plan->node_count;
+}
+
+/*
+Summary: the root cause of a node not loading, found while the node it fails
+  through a waived requirement still counts as loadable. roots holds those found
+  before, the node count for every other node.
+*/
+static uint32 c_plan_root_find(const CPlan *plan, uint32 number, const boolean *is_loadable, const boolean *is_unavailable, const uint32 *roots) {
+  uint32 unmet;
+  uint32 step;
+
+  /* A cycle of requirements has no root: the walk stops within it. */
+  for (step = 0U; step < plan->node_count; step++) {
+    if (roots[number] < plan->node_count) {
+      return roots[number];
+    }
+
+    if (is_unavailable[number]) {
+      break;
+    }
+
+    unmet = c_plan_unmet_find(plan, number, is_loadable);
+
+    if (unmet == plan->node_count) {
+      break;
+    }
+
+    number = unmet;
+  }
+
+  return number;
+}
+
+/* Summary: the waived requirements between two packages that load: the forced order each was held against. */
+static void c_plan_waivers_report(CPlan *plan, const OrdoNodeState *states) {
+  uint32 i;
+
+  for (i = 0U; i < plan->waiver_count; i++) {
+    const char    *needed    = plan->nodes[plan->waivers[i].from].identifier;
+    const char    *dependent = plan->nodes[plan->waivers[i].to].identifier;
+    ConcordiaIssue issue;
+
+    if (states[plan->waivers[i].from] != ONS_ORDERED || states[plan->waivers[i].to] != ONS_ORDERED) {
+      continue;
+    }
+
+    nexus_memory_bytes_clear(&issue, NEXUS_SIZEOF(issue));
+    issue.kind          = CIK_CYCLE;
+    issue.is_overridden = TRUE;
+    issue.package       = dependent;
+    issue.other         = needed;
+    issue.detail = c_text_join(plan->arena, c_text_join(plan->arena, needed, C_PLAN_CYCLE_SEPARATOR, dependent), C_PLAN_CYCLE_SEPARATOR, needed);
+    c_plan_issue_add(plan, &issue);
+  }
+}
+
+/*
+Summary: the member of a node's cycle that it requires and follows on the path,
+  or NULL: forcing that one after the node breaks the cycle.
+*/
+static const char *c_plan_cycle_requirement_find(const CPlan *plan, const OrdoCycle *cycle, uint32 number) {
+  uint32 before;
+  uint32 i;
+  uint32 at;
+
+  for (i = 0U; i < cycle->path_length; i++) {
+    before = cycle->path[(i + cycle->path_length - 1U) % cycle->path_length];
+
+    if (cycle->path[i] != number || before == number) {
+      continue;
+    }
+
+    for (at = 0U; at < plan->edge_count; at++) {
+      if (plan->edges[at].kind == OEK_REQUIRES && plan->edges[at].from == before && plan->edges[at].to == number) {
+        return plan->nodes[before].identifier;
+      }
+    }
+  }
+
+  return NULL;
+}
+
+/*
+Summary: marks the nodes that the requirements and forced orders alone put in a
+  cycle. They take no part in a clash.
+*/
+static void c_plan_cycles_mark(CPlan *plan, boolean *is_cyclic) {
+  OrdoGraph graph;
+  OrdoOrder ordered;
+  uint32    i;
+
+  graph.node_count = plan->node_count;
+  graph.priorities = NULL;
+  graph.edge_count = plan->edge_count;
+  graph.edges      = plan->edges;
+  ordered          = ordo_order_compute(plan->scratch, &graph, NULL);
+
+  for (i = 0U; i < plan->node_count; i++) {
+    is_cyclic[i] = ordered.states[i] == ONS_IN_CYCLE;
   }
 }
 
@@ -506,15 +786,34 @@ static boolean c_plan_record_check(const CPlan *plan, const CPlanRecord *record,
   return latest != earliest;
 }
 
-/* Summary: TRUE when the profile has an override of kind on subject, and on other when that is not NULL. */
-static boolean c_plan_override_check(const CPlan *plan, ConcordiaOverrideKind kind, const char *subject, const char *other) {
+/*
+Summary: TRUE when the profile ignores the incompatibility at this version. The
+  override's "other" is one version or a range, or NULL for every version. An
+  exclusive name has no version, NULL, so any of the name's overrides takes it.
+*/
+static boolean c_plan_ignored_check(const CPlan *plan, const char *incompatibility, const NexusSemanticVersion *version) {
   uint32 i;
 
   for (i = 0U; i < plan->profile->override_count; i++) {
     const ConcordiaOverride *override = &plan->profile->overrides[i];
+    NexusSemanticVersion     one;
+    boolean                  holds = FALSE;
 
-    if (override->kind == kind && nexus_strings_string_equals(override->subject, subject) &&
-        (other == NULL || (override->other != NULL && nexus_strings_string_equals(override->other, other)))) {
+    if (override->kind != COK_IGNORE_INCOMPATIBILITY || !nexus_strings_string_equals(override->subject, incompatibility)) {
+      continue;
+    }
+
+    if (override->other == NULL || version == NULL) {
+      return TRUE;
+    }
+
+    if (c_version_parse(override->other, &one)) {
+      holds = one == *version;
+    } else if (!c_version_range_parse(override->other, *version, &holds)) {
+      holds = FALSE;
+    }
+
+    if (holds) {
       return TRUE;
     }
   }
@@ -587,22 +886,28 @@ static uint32 c_plan_unchosen_report(CPlan *plan, const boolean *is_loadable) {
   const char   **candidates;
   uint32         count;
   uint32         provider;
+  uint32         turn;
   uint32         i;
 
   for (i = 0U; i < plan->need_count; i++) {
     const CPlanNeed *need = &plan->needs[i];
 
     if (!is_loadable[need->node] || !c_plan_exclusive_check(plan, need->name) || c_plan_choice_find(plan, need->name) < plan->node_count ||
-        c_plan_resolver_find(plan, need->name, NULL, is_loadable) < plan->node_count) {
+        c_plan_ignored_check(plan, need->name, NULL) || c_plan_resolver_find(plan, need->name, NULL, is_loadable) < plan->node_count) {
       continue;
     }
 
     candidates = (const char **)nexus_data_arena_allocate(plan->arena, (uint_large)plan->node_count * NEXUS_SIZEOF(*candidates));
     count      = 0U;
 
-    for (provider = c_plan_provider_find(plan, need->name, 0U); provider < plan->node_count;
-         provider = c_plan_provider_find(plan, need->name, provider + 1U)) {
-      candidates[count++] = plan->nodes[provider].identifier;
+    /* Those that can load come first: the first candidate is the one an override is suggested for. */
+    for (turn = 0U; turn < 2U; turn++) {
+      for (provider = c_plan_provider_find(plan, need->name, 0U); provider < plan->node_count;
+           provider = c_plan_provider_find(plan, need->name, provider + 1U)) {
+        if (is_loadable[provider] == (turn == 0U)) {
+          candidates[count++] = plan->nodes[provider].identifier;
+        }
+      }
     }
 
     if (count < 2U) {
@@ -670,6 +975,7 @@ static CPlanClash c_plan_clash_find(const CPlan *plan, const boolean *is_loadabl
     const char        *severity = nexus_json_member_text_get(record->entry, C_MEMBER_SEVERITY);
 
     if (!nexus_strings_string_equals(severity, C_SEVERITY_BREAKS) || !c_plan_record_check(plan, record, is_loadable, &found.loser, &found.other) ||
+        c_plan_ignored_check(plan, record->identifier, &record->version) ||
         c_plan_resolver_find(plan, record->identifier, &record->version, is_loadable) < plan->node_count) {
       continue;
     }
@@ -703,7 +1009,8 @@ static CPlanClash c_plan_clash_find(const CPlan *plan, const boolean *is_loadabl
         c_plan_clash_consider(plan, &clash, &found);
       }
 
-      if (!c_plan_exclusive_check(plan, name) || c_plan_resolver_find(plan, name, NULL, is_loadable) < plan->node_count) {
+      if (!c_plan_exclusive_check(plan, name) || c_plan_ignored_check(plan, name, NULL) ||
+          c_plan_resolver_find(plan, name, NULL, is_loadable) < plan->node_count) {
         continue;
       }
 
@@ -724,12 +1031,13 @@ static CPlanClash c_plan_clash_find(const CPlan *plan, const boolean *is_loadabl
 }
 
 /* Summary: the issue of a clash, for its loser. */
-static void c_plan_clash_report(CPlan *plan, const CPlanClash *clash, boolean is_warning, uint32 resolver) {
+static void c_plan_clash_report(CPlan *plan, const CPlanClash *clash, boolean is_warning, boolean is_overridden, uint32 resolver) {
   ConcordiaIssue issue;
 
   nexus_memory_bytes_clear(&issue, NEXUS_SIZEOF(issue));
   issue.kind            = CIK_INCOMPATIBLE;
   issue.is_warning      = is_warning;
+  issue.is_overridden   = is_overridden;
   issue.package         = plan->nodes[clash->loser].identifier;
   issue.other           = plan->nodes[clash->other].identifier;
   issue.incompatibility = clash->incompatibility;
@@ -749,6 +1057,9 @@ static void c_plan_warnings_report(CPlan *plan, const boolean *is_loadable) {
 
   for (i = 0U; i < plan->record_count; i++) {
     const CPlanRecord *record = &plan->records[i];
+    boolean            is_broken;
+    boolean            is_ignored;
+    uint32             resolver;
 
     if (!c_plan_record_check(plan, record, is_loadable, &clash.loser, &clash.other)) {
       continue;
@@ -756,7 +1067,12 @@ static void c_plan_warnings_report(CPlan *plan, const boolean *is_loadable) {
 
     clash.incompatibility = record->identifier;
     clash.detail          = nexus_json_member_text_get(record->entry, C_MEMBER_REASON);
-    c_plan_clash_report(plan, &clash, TRUE, c_plan_resolver_find(plan, record->identifier, &record->version, is_loadable));
+    resolver              = c_plan_resolver_find(plan, record->identifier, &record->version, is_loadable);
+    is_ignored            = c_plan_ignored_check(plan, record->identifier, &record->version);
+
+    /* A "breaks" one that nothing resolves loads here only because it is ignored: it was no warning. */
+    is_broken = nexus_strings_string_equals(nexus_json_member_text_get(record->entry, C_MEMBER_SEVERITY), C_SEVERITY_BREAKS);
+    c_plan_clash_report(plan, &clash, !is_broken || resolver < plan->node_count, is_ignored, resolver);
   }
 
   for (i = 0U; i < plan->node_count; i++) {
@@ -764,6 +1080,7 @@ static void c_plan_warnings_report(CPlan *plan, const boolean *is_loadable) {
     uint32           count;
     uint32           resolver;
     uint32           at;
+    boolean          is_ignored;
 
     if (!is_loadable[i]) {
       continue;
@@ -778,13 +1095,15 @@ static void c_plan_warnings_report(CPlan *plan, const boolean *is_loadable) {
       clash.other = c_plan_keeper_find(plan, name, is_loadable);
       resolver    = c_plan_resolver_find(plan, name, NULL, is_loadable);
 
-      if (clash.other == i || resolver == plan->node_count || !c_plan_exclusive_check(plan, name)) {
+      is_ignored = c_plan_ignored_check(plan, name, NULL);
+
+      if (clash.other == i || (resolver == plan->node_count && !is_ignored) || !c_plan_exclusive_check(plan, name)) {
         continue;
       }
 
       clash.incompatibility = name;
       clash.detail          = c_text_join(plan->arena, C_PLAN_EXCLUSIVE, name, "");
-      c_plan_clash_report(plan, &clash, TRUE, resolver);
+      c_plan_clash_report(plan, &clash, resolver < plan->node_count, is_ignored, resolver);
     }
   }
 }
@@ -841,6 +1160,9 @@ const ConcordiaPlan *concordia_plan_compute(NexusDataArena *arena, const Concord
 
   boolean *is_unavailable;
   boolean *is_loadable;
+  boolean *is_cyclic;
+  uint32  *blockers;
+  uint32  *roots;
   uint32  *order;
   uint32   i;
 
@@ -865,13 +1187,20 @@ const ConcordiaPlan *concordia_plan_compute(NexusDataArena *arena, const Concord
   }
 
   c_plan_nodes_collect(&planning, profile);
+  c_plan_forced_link(&planning);
   is_unavailable = (boolean *)nexus_data_arena_allocate(&scratch, (uint_large)planning.node_count * NEXUS_SIZEOF(boolean));
+  blockers       = (uint32 *)nexus_data_arena_allocate(&scratch, (uint_large)planning.node_count * NEXUS_SIZEOF(uint32));
+  roots          = (uint32 *)nexus_data_arena_allocate(&scratch, (uint_large)planning.node_count * NEXUS_SIZEOF(uint32));
 
   for (i = 0U; i < planning.node_count; i++) {
     is_unavailable[i] = !c_plan_node_link(&planning, i);
+    blockers[i]       = planning.node_count;
+    roots[i]          = planning.node_count;
   }
 
   is_loadable = (boolean *)nexus_data_arena_allocate(&scratch, (uint_large)planning.node_count * NEXUS_SIZEOF(boolean));
+  is_cyclic   = (boolean *)nexus_data_arena_allocate(&scratch, (uint_large)planning.node_count * NEXUS_SIZEOF(boolean));
+  c_plan_cycles_mark(&planning, is_cyclic);
   c_plan_records_collect(&planning);
 
   for (;;) {
@@ -879,7 +1208,19 @@ const ConcordiaPlan *concordia_plan_compute(NexusDataArena *arena, const Concord
 
     uint32 refused_node;
 
-    c_plan_loadable_compute(&planning, is_unavailable, is_loadable);
+    uint32 blocked_node;
+    uint32 blocker;
+
+    c_plan_loadable_compute(&planning, is_unavailable, is_cyclic, is_loadable);
+    blocked_node = c_plan_waivers_check(&planning, is_loadable, &blocker);
+
+    if (blocked_node < planning.node_count) {
+      roots[blocked_node]          = c_plan_root_find(&planning, blocker, is_loadable, is_unavailable, roots);
+      is_unavailable[blocked_node] = TRUE;
+      blockers[blocked_node]       = blocker;
+      continue;
+    }
+
     refused_node = c_plan_unchosen_report(&planning, is_loadable);
 
     if (refused_node < planning.node_count) {
@@ -893,11 +1234,11 @@ const ConcordiaPlan *concordia_plan_compute(NexusDataArena *arena, const Concord
       break;
     }
 
-    c_plan_clash_report(&planning, &clash, FALSE, planning.node_count);
+    c_plan_clash_report(&planning, &clash, FALSE, FALSE, planning.node_count);
     is_unavailable[clash.loser] = TRUE;
   }
 
-  c_plan_needs_link(&planning);
+  c_plan_needs_link(&planning, is_loadable);
 
   graph.node_count    = planning.node_count;
   graph.priorities    = NULL;
@@ -909,20 +1250,45 @@ const ConcordiaPlan *concordia_plan_compute(NexusDataArena *arena, const Concord
 
   for (i = 0U; i < planning.node_count; i++) {
     ConcordiaIssue issue;
+    uint32         via = blockers[i];
+    uint32         cause;
 
     if (ordered.states[i] == ONS_IN_CYCLE) {
-      c_plan_issue_report(&planning, CIK_CYCLE, FALSE, planning.nodes[i].identifier, NULL,
-                          c_plan_cycle_describe(&planning, &ordered.cycles[ordered.cycle_of[i]], i));
-    } else if (ordered.states[i] == ONS_BLOCKED) {
+      const OrdoCycle *cycle = &ordered.cycles[ordered.cycle_of[i]];
+
       nexus_memory_bytes_clear(&issue, NEXUS_SIZEOF(issue));
-      issue.kind    = CIK_REQUIREMENT_LEFT_OUT;
+      issue.kind    = CIK_CYCLE;
       issue.package = planning.nodes[i].identifier;
-      issue.other   = planning.nodes[ordered.via[i]].identifier;
-      issue.cause   = planning.nodes[ordered.causes[i]].identifier;
+      issue.other   = c_plan_cycle_requirement_find(&planning, cycle, i);
+      issue.detail  = c_plan_cycle_describe(&planning, cycle, i);
       c_plan_issue_add(&planning, &issue);
+      continue;
     }
+
+    if (ordered.states[i] == ONS_BLOCKED) {
+      via = ordered.via[i];
+    }
+
+    if (via == planning.node_count) {
+      continue;
+    }
+
+    /* The root cause, past what was left out through a waived requirement. */
+    cause = ordered.states[i] == ONS_BLOCKED ? ordered.causes[i] : i;
+
+    if (roots[cause] < planning.node_count) {
+      cause = roots[cause];
+    }
+
+    nexus_memory_bytes_clear(&issue, NEXUS_SIZEOF(issue));
+    issue.kind    = CIK_REQUIREMENT_LEFT_OUT;
+    issue.package = planning.nodes[i].identifier;
+    issue.other   = planning.nodes[via].identifier;
+    issue.cause   = planning.nodes[cause].identifier;
+    c_plan_issue_add(&planning, &issue);
   }
 
+  c_plan_waivers_report(&planning, ordered.states);
   c_plan_warnings_report(&planning, is_loadable);
 
   order = (uint32 *)nexus_data_arena_allocate(arena, (uint_large)ordered.count * NEXUS_SIZEOF(uint32));
