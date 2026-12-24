@@ -9,8 +9,8 @@ Description:
   object's create function, until the caller releases it, and returned pointers
   are read-only. Nothing is thread-safe: serialize all use of one catalog and
   what is made from it.
-  Built so far: sealing packages, the catalog of package directories and its
-  issues, concordia_issue_format, profiles and their overrides,
+  Built so far: sealing packages, the catalog with local and memory packages,
+  reload and its issues, concordia_issue_format, profiles and their overrides,
   concordia_plan_compute, concordia_trust_loader_apply, sessions and the
   journal. The other declarations have no definition yet, so calling one fails
   to link.
@@ -172,7 +172,18 @@ Errors:
 extern NEXUS_NODISCARD NexusError *concordia_catalog_directory_add(ConcordiaCatalog *catalog, const NexusPath *directory,
                                                                    const ConcordiaTrust *trust);
 /*
-Summary: a package the application itself supplies, typically its base data. Trusted. patches_json may be NULL. Both are copied.
+Summary: concordia_catalog_memory_add adds a package that the application itself
+  supplies, typically its base data. It is trusted.
+Description:
+  A bad manifest is a catalog issue, whose package is "memory" when the manifest
+  gives no identifier; so is a second copy of an identifier and version. The
+  package has no files, so a manifest that names a binary, a patch file or
+  anything in "files" is refused. patches_json is one patch file and is not
+  checked here.
+Params:
+  manifest_json  copied
+  patches_json   may be NULL; copied
+Errors: a NULL catalog or manifest_json asserts. Always succeeds otherwise.
 */
 extern NEXUS_NODISCARD NexusError *concordia_catalog_memory_add(ConcordiaCatalog *catalog, const char *manifest_json, const char *patches_json);
 /*
@@ -198,15 +209,48 @@ Errors: a NULL catalog or identifier asserts.
 */
 extern const ConcordiaPackage *concordia_catalog_package_find(const ConcordiaCatalog *catalog, const char *identifier, const char *version);
 /*
-Summary: the user's own unsealed packages: each subdirectory is trusted without a signature or hashes. Order them like any package.
+Summary: concordia_catalog_local_add adds the user's own unsealed packages:
+  each subdirectory, without a signature or hashes.
+Description:
+  As concordia_catalog_directory_add, but concordia.sig and "files" are not
+  read. A local package holds data only: one whose manifest names a binary is
+  refused, as are a malformed manifest, a missing patch file, a link and a
+  special file.
+Errors:
+  NULL arguments assert. Otherwise as concordia_catalog_directory_add.
 */
 extern NEXUS_NODISCARD NexusError *concordia_catalog_local_add(ConcordiaCatalog *catalog, const NexusPath *directory);
 /*
-Summary: writes a manifest for a new, empty local package.
+Summary: concordia_package_local_create writes a new, empty local package.
+Description:
+  The directory and its missing ancestors are created. Its manifest names the
+  package identifier, at version 1.0.0, and lists one patch file,
+  patches/local.json, which holds "[]". A patches/local.json that is there
+  already is kept.
+Params:
+  directory   the package's own directory; borrowed
+  identifier  borrowed
+Errors:
+  NULL arguments assert. Returns NEXUS_JSON_ERROR_REFUSED, with nothing
+  written, for an identifier no manifest may hold and for a directory that has
+  a concordia.json, and an OS error for I/O.
 */
 extern NEXUS_NODISCARD NexusError *concordia_package_local_create(const NexusPath *directory, const char *identifier);
 /*
-Summary: reads a package's files again after they changed.
+Summary: concordia_catalog_package_reload reads a package's files again after
+  they changed.
+Description:
+  Every added directory of this identifier is verified again, as it was added:
+  local, or under a copy of the trust taken then. A directory refused before is
+  read again too, and one whose manifest gave no identifier is named by its
+  issue's package. A package from memory stays as it is. The packages and issues
+  then follow from what was read, as if added in the same order: a refused
+  package is gone, which moves the indices after it, so compute plans again.
+  Packages and issue lists handed out before stay as they were.
+Errors:
+  NULL arguments assert. Returns NEXUS_JSON_ERROR_REFUSED for a name the
+  catalog never read, and an error for an unreadable directory or an I/O
+  failure; the catalog is then unchanged.
 */
 extern NEXUS_NODISCARD NexusError *concordia_catalog_package_reload(ConcordiaCatalog *catalog, const char *identifier);
 
@@ -293,7 +337,7 @@ typedef struct ConcordiaIssues {
 } ConcordiaIssues;
 
 /*
-Summary: concordia_catalog_issues_get gives every package refused so far.
+Summary: concordia_catalog_issues_get gives every package that is refused.
 Returns: the issues as they are now; a later add does not change the list.
 Errors: a NULL catalog asserts.
 */

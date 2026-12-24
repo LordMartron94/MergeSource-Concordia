@@ -8,6 +8,9 @@ Concordia manages the packages an application loads.
 A directory with a manifest that names every other file by its hash: what is installed, signed and loaded.
 _Avoid_: Mod (which is one use of a package), bundle
 
+**Local package**:
+One of the user's own packages, loaded without a signature or hashes. It holds data only.
+
 **Plugin**:
 The binary of a package that has one.
 

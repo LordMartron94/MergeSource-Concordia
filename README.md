@@ -6,11 +6,12 @@ that lists every other file by its SHA-256, under one Ed25519 signature. An
 application adds packages to a catalog, and Concordia says of each one it
 refuses why.
 
-So far it seals packages, verifies them into a catalog, plans the load order of
-the enabled ones, with provided names and incompatibilities, starts their
-plugins through Proteus, words each issue as a sentence and saves the user's
-profile with its overrides. Proposals and patched data are declared in
-`concordia.h` and not built yet.
+So far it seals packages, verifies them into a catalog, loads the user's local
+packages and the application's in-memory ones, reads them again on request,
+plans the load order of the enabled ones, with provided names and
+incompatibilities, starts their plugins through Proteus, words each issue as a
+sentence and saves the user's profile with its overrides. Proposals and patched
+data are declared in `concordia.h` and not built yet.
 
 Linux only, with GCC or Clang.
 
@@ -50,6 +51,19 @@ NexusError       *error   = concordia_catalog_directory_add(catalog, &directory,
 The error is for what stops the whole call, such as an unreadable directory. A
 problem with one package is an issue in `concordia_catalog_issues_get`, and the
 others are added.
+
+The user's own unsealed packages, which hold data and no binary, need no
+signature. `concordia_package_local_create` writes an empty one, and
+`concordia_catalog_package_reload` reads it again after it changed:
+
+```c
+NexusError *created  = concordia_package_local_create(&directory, "com.me.tweaks");
+NexusError *added    = concordia_catalog_local_add(catalog, &local_packages);
+NexusError *reloaded = concordia_catalog_package_reload(catalog, "com.me.tweaks");
+```
+
+An application's base data goes in with `concordia_catalog_memory_add`, from a
+manifest and a patch file it holds in memory.
 
 A profile says which packages the user enabled, and a plan says which of them
 load and in what order:
