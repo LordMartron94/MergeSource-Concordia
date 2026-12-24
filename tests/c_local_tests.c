@@ -48,13 +48,13 @@ typedef struct CTestManifest {
 
 /* Summary: a bad in-memory manifest is an issue that says what is wrong. */
 static void c_test_memory_refused(NexusDataArena *arena) {
-  static const CTestManifest cases[] = {{"{", "not valid JSON", __LINE__},
-                                        {"[]", "not an object", __LINE__},
-                                        {"{" C_TEST_HEAD ",\"colour\":1}", "unknown member \"colour\"", __LINE__},
-                                        {"{" C_TEST_HEAD ",\"binary\":\"a.so\"}", "\"a.so\" is not among \"files\"", __LINE__},
-                                        {"{" C_TEST_HEAD ",\"patches\":[\"a.json\"]}", "\"a.json\" is not among \"files\"", __LINE__},
-                                        {"{" C_TEST_HEAD ",\"files\":{\"a\":\"0000000000000000000000000000000000000000000000000000000000000000\"}}",
-                                         "\"a\" is missing", __LINE__}};
+  static const CTestManifest cases[] = {
+      {"{", "not valid JSON", __LINE__},
+      {"[]", "not an object", __LINE__},
+      {"{" C_TEST_HEAD ",\"colour\":1}", "unknown member \"colour\"", __LINE__},
+      {"{" C_TEST_HEAD ",\"binary\":\"a.so\"}", "\"a.so\" is not among \"files\"", __LINE__},
+      {"{" C_TEST_HEAD ",\"patches\":[\"a.json\"]}", "\"a.json\" is not among \"files\"", __LINE__},
+      {"{" C_TEST_HEAD ",\"files\":{\"a\":\"0000000000000000000000000000000000000000000000000000000000000000\"}}", "\"a\" is missing", __LINE__}};
 
   ConcordiaCatalog *catalog;
   ConcordiaIssues   issues;
@@ -125,6 +125,76 @@ static void c_test_local_add(const NexusPath *root, NexusDataArena *arena) {
   C_TEST_REQUIRE(concordia_catalog_local_add(catalog, &path)->code != GLOBAL_NEXUS_ERROR_SUCCESS);
 }
 
+/* Summary: a created local package loads, plans like any other and lists its patch file. */
+static void c_test_local_create(const NexusPath *root, NexusDataArena *arena) {
+  ConcordiaProfile        profile = {NULL, NULL, 0U, NULL, 0U};
+  ConcordiaCatalog       *catalog;
+  const ConcordiaPackage *package;
+  const ConcordiaPlan    *plan;
+  const NexusJson        *patches;
+  NexusPath               local;
+  NexusPath               directory;
+  NexusPath               path;
+  char                    long_identifier[129];
+  char                   *text       = NULL;
+  boolean                 is_present = TRUE;
+
+  local     = c_test_path(root, "created");
+  directory = c_test_path(&local, "com.me.mine");
+  c_test_succeed(concordia_package_local_create(&directory, "com.me.mine"));
+
+  catalog = concordia_catalog_create(arena);
+  c_test_succeed(concordia_catalog_local_add(catalog, &local));
+  C_TEST_REQUIRE(concordia_catalog_issues_get(catalog).count == 0U);
+  C_TEST_REQUIRE(concordia_catalog_package_count(catalog) == 1U);
+
+  if (concordia_catalog_package_count(catalog) != 1U) {
+    return;
+  }
+
+  package = concordia_catalog_package_get(catalog, 0U);
+  C_TEST_REQUIRE(nexus_strings_string_equals(package->identifier, "com.me.mine"));
+  C_TEST_REQUIRE(nexus_strings_string_equals(package->name, "com.me.mine"));
+  C_TEST_REQUIRE(package->version == nexus_version_pack(0, 1, 0, 0));
+  patches = nexus_json_member_get(package->manifest, "patches");
+  C_TEST_REQUIRE(patches != NULL && patches->count == 1U && nexus_strings_string_equals(patches->items[0]->text, "patches/local.json"));
+
+  path = c_test_path(&directory, "patches/local.json");
+  c_test_succeed(nexus_filesystem_text_read_allocated(&path, &text, NULL));
+  C_TEST_REQUIRE(nexus_strings_string_equals(text, "[]"));
+  nexus_memory_deallocate(text);
+
+  concordia_profile_enable(arena, &profile, "com.me.mine", NULL);
+  plan = concordia_plan_compute(arena, catalog, &profile);
+  C_TEST_REQUIRE(plan->count == 1U && plan->order[0] == 0U && plan->issues.count == 0U);
+
+  /* A package that is there is not written over. */
+  path = c_test_path(&directory, "patches/local.json");
+  c_test_file_write(&directory, "patches/local.json", "[1]");
+  C_TEST_REQUIRE(concordia_package_local_create(&directory, "other")->code != GLOBAL_NEXUS_ERROR_SUCCESS);
+  c_test_succeed(nexus_filesystem_text_read_allocated(&path, &text, NULL));
+  C_TEST_REQUIRE(nexus_strings_string_equals(text, "[1]"));
+  nexus_memory_deallocate(text);
+
+  /* Nor is a patch file without a manifest. */
+  directory = c_test_path(&local, "half");
+  c_test_file_write(&directory, "patches/local.json", "[2]");
+  c_test_succeed(concordia_package_local_create(&directory, "half"));
+  path = c_test_path(&directory, "patches/local.json");
+  c_test_succeed(nexus_filesystem_text_read_allocated(&path, &text, NULL));
+  C_TEST_REQUIRE(nexus_strings_string_equals(text, "[2]"));
+  nexus_memory_deallocate(text);
+
+  /* An identifier no manifest may hold leaves nothing behind. */
+  nexus_memory_bytes_set(long_identifier, 'a', NEXUS_SIZEOF(long_identifier) - 1U);
+  long_identifier[128] = '\0';
+  directory            = c_test_path(&local, "refused");
+  C_TEST_REQUIRE(concordia_package_local_create(&directory, "")->code == GLOBAL_NEXUS_JSON_ERROR_REFUSED);
+  C_TEST_REQUIRE(concordia_package_local_create(&directory, long_identifier)->code == GLOBAL_NEXUS_JSON_ERROR_REFUSED);
+  c_test_succeed(nexus_filesystem_path_exists(&directory, &is_present, FALSE));
+  C_TEST_REQUIRE(!is_present);
+}
+
 int main(void) {
   NexusDataArena arena;
   NexusPath      root;
@@ -135,6 +205,7 @@ int main(void) {
   c_test_memory_add(&arena);
   c_test_memory_refused(&arena);
   c_test_local_add(&root, &arena);
+  c_test_local_create(&root, &arena);
 
   c_test_succeed(nexus_filesystem_directory_delete(&root, TRUE));
   nexus_data_arena_release(&arena);

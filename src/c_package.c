@@ -15,8 +15,15 @@
 #define C_SEAL_REFUSAL      "'%s': %s"
 #define C_SEAL_NOT_FILE     "'%s': \"%s\" is a link or not a regular file"
 #define C_FAULT_LOCAL_CODE  "a local package holds data only, and this one names a binary"
+#define C_FAULT_PRESENT     "there is a concordia.json already"
 #define C_CLOSE_PARENTHESIS ")"
 #define C_QUOTE             "\""
+
+/* The new, empty local package that concordia_package_local_create writes. */
+#define C_LOCAL_PATCH_DIRECTORY "patches"
+#define C_LOCAL_PATCH_FILE      C_LOCAL_PATCH_DIRECTORY "/local.json"
+#define C_LOCAL_PATCH_EMPTY     "[]"
+#define C_LOCAL_VERSION         "1.0.0"
 
 /* Summary: parses a manifest and checks its form; NULL when it is refused. */
 static const NexusJson *c_package_manifest_parse(NexusDataArena *arena, const char *text, uint_large size, CVerification *out_verification) {
@@ -602,6 +609,92 @@ NexusError *concordia_package_seal(ProteusRuntime *proteus, const NexusPath *dir
   nexus_data_arena_initialize(&arena);
   builder = nexus_strings_string_builder_create_growable(0U);
   error   = c_package_seal_resolved(&arena, proteus, &resolved, private_key, &builder);
+
+  nexus_strings_string_builder_destroy(&builder);
+  nexus_data_arena_release(&arena);
+
+  return error;
+}
+
+/* Summary: writes a new local package's manifest and empty patch file, or refuses it. */
+static NexusError *c_package_local_write(NexusDataArena *arena, const NexusPath *directory, const char *identifier, NexusStringBuilder *builder) {
+  CVerification   verification;
+  NexusJsonWriter writer;
+  NexusPath       manifest_path   = *directory;
+  NexusPath       patch_directory = *directory;
+  NexusPath       patch_path      = *directory;
+  NexusError     *error;
+  boolean         is_present = FALSE;
+
+  writer = nexus_json_writer_create(builder);
+  nexus_json_writer_object_begin(&writer);
+  nexus_json_writer_key(&writer, C_MEMBER_FORMAT);
+  nexus_json_writer_uint32(&writer, C_FORMAT_NUMBER);
+  nexus_json_writer_key(&writer, C_MEMBER_ID);
+  nexus_json_writer_string(&writer, identifier);
+  nexus_json_writer_key(&writer, C_MEMBER_NAME);
+  nexus_json_writer_string(&writer, identifier);
+  nexus_json_writer_key(&writer, C_MEMBER_VERSION);
+  nexus_json_writer_string(&writer, C_LOCAL_VERSION);
+  nexus_json_writer_key(&writer, C_MEMBER_PATCHES);
+  nexus_json_writer_array_begin(&writer);
+  nexus_json_writer_string(&writer, C_LOCAL_PATCH_FILE);
+  nexus_json_writer_array_end(&writer);
+  nexus_json_writer_object_end(&writer);
+  error = nexus_json_writer_finish(&writer);
+
+  if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
+    return error;
+  }
+
+  /* Only the identifier can be at fault, and reading the manifest back says how. */
+  nexus_memory_bytes_clear(&verification, NEXUS_SIZEOF(verification));
+
+  if (c_package_manifest_parse(arena, nexus_strings_string_builder_string_get(builder), nexus_strings_string_builder_length_get(builder),
+                               &verification) == NULL) {
+    return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_NEXUS_JSON_ERROR_REFUSED, C_SEAL_REFUSAL, directory->buffer, verification.detail);
+  }
+
+  nexus_filesystem_path_join(&manifest_path, C_MANIFEST_FILE);
+  nexus_filesystem_path_join(&patch_directory, C_LOCAL_PATCH_DIRECTORY);
+  nexus_filesystem_path_join(&patch_path, C_LOCAL_PATCH_FILE);
+  error = nexus_filesystem_path_exists(&manifest_path, &is_present, FALSE);
+
+  if (error->code == GLOBAL_NEXUS_ERROR_SUCCESS && is_present) {
+    return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_NEXUS_JSON_ERROR_REFUSED, C_SEAL_REFUSAL, directory->buffer, C_FAULT_PRESENT);
+  }
+
+  if (error->code == GLOBAL_NEXUS_ERROR_SUCCESS) {
+    error = nexus_filesystem_directory_create_parents(&patch_directory);
+  }
+
+  if (error->code == GLOBAL_NEXUS_ERROR_SUCCESS) {
+    error = nexus_filesystem_path_exists(&patch_path, &is_present, FALSE);
+  }
+
+  /* A patch file that is there holds someone's adjustments. */
+  if (error->code == GLOBAL_NEXUS_ERROR_SUCCESS && !is_present) {
+    error = nexus_filesystem_text_write(&patch_path, C_LOCAL_PATCH_EMPTY, nexus_strings_string_length_get(C_LOCAL_PATCH_EMPTY));
+  }
+
+  if (error->code == GLOBAL_NEXUS_ERROR_SUCCESS) {
+    error = nexus_filesystem_text_write(&manifest_path, nexus_strings_string_builder_string_get(builder),
+                                        nexus_strings_string_builder_length_get(builder));
+  }
+
+  return error;
+}
+
+NexusError *concordia_package_local_create(const NexusPath *directory, const char *identifier) {
+  NexusDataArena     arena;
+  NexusStringBuilder builder;
+  NexusError        *error;
+
+  NEXUS_PROGRAM_PRECONDITION(directory != NULL && identifier != NULL, "concordia_package_local_create: NULL argument");
+
+  nexus_data_arena_initialize(&arena);
+  builder = nexus_strings_string_builder_create_growable(0U);
+  error   = c_package_local_write(&arena, directory, identifier, &builder);
 
   nexus_strings_string_builder_destroy(&builder);
   nexus_data_arena_release(&arena);

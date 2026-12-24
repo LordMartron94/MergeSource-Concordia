@@ -8,6 +8,9 @@
 #define C_SIGNATURE_FILE "concordia.sig"
 
 /* Manifest members that more than one file names. */
+#define C_FORMAT_NUMBER 1
+
+#define C_MEMBER_FORMAT            "concordia"
 #define C_MEMBER_ID                "id"
 #define C_MEMBER_NAME              "name"
 #define C_MEMBER_VERSION           "version"
