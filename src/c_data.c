@@ -525,7 +525,6 @@ ConcordiaData *concordia_data_compute(NexusDataArena *arena, const ConcordiaCata
   uint32         patch;
 
   NEXUS_PROGRAM_PRECONDITION(arena != NULL && catalog != NULL && plan != NULL, "concordia_data_compute: NULL argument");
-  (void)session;
 
   data        = (ConcordiaData *)nexus_data_arena_allocate(arena, NEXUS_SIZEOF(*data));
   data->arena = arena;
@@ -533,6 +532,10 @@ ConcordiaData *concordia_data_compute(NexusDataArena *arena, const ConcordiaCata
   for (i = 0U; i < plan->count; i++) {
     /* The public part comes first in the catalog's packages. */
     const CPackage *package = (const CPackage *)concordia_catalog_package_get(catalog, plan->order[i]);
+
+    if (session != NULL && c_session_package_is_left_out(session, package->package.identifier)) {
+      continue;
+    }
 
     for (patch = 0U; patch < package->patch_count; patch++) {
       c_data_patch_apply(data, package->package.identifier, &package->patches[patch]);

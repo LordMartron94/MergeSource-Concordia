@@ -159,6 +159,11 @@ typedef struct CPatchOperation {
 /* Summary: reads one entry of a patch file. NULL, or what is wrong with its form. */
 extern const char *c_patch_operation_read(NexusDataArena *arena, const NexusJson *entry, CPatchOperation *out_operation);
 
+/* ---- SESSION ---- */
+
+/* Summary: TRUE when the session was to load the package and did not. */
+extern boolean c_session_package_is_left_out(const ConcordiaSession *session, const char *identifier);
+
 /* ---- TRUST ---- */
 
 /*

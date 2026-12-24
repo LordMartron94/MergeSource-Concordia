@@ -546,6 +546,45 @@ static void c_test_mismatches(const CTestHost *host, const NexusPath *root) {
   }
 }
 
+/* Summary: writes and adds a package whose one patch file adds a record named as the package is. */
+static void c_test_patched_package(const CTestHost *host, CTestRun *run, const NexusPath *root, const char *identifier, const char *plugin,
+                                   const char *members) {
+  NexusPath directory = c_test_path(root, identifier);
+  char      text[256];
+
+  (void)nexus_strings_string_format_with_truncation(
+      text, NEXUS_SIZEOF(text), "[{\"op\":\"add-record\",\"type\":\"mod\",\"record\":\"%s\",\"value\":{}}]", identifier);
+  c_test_file_write(&directory, "p.json", text);
+  (void)nexus_strings_string_format_with_truncation(text, NEXUS_SIZEOF(text), ",\"patches\":[\"p.json\"]%s", members);
+  c_test_run_package(host, run, root, identifier, plugin, text);
+}
+
+/* Summary: with a session, a package that did not start patches nothing; without one, every planned package does. */
+static void c_test_data(const CTestHost *host, const NexusPath *root) {
+  NexusPath            directory = c_test_path(root, "data");
+  const ConcordiaData *data;
+  const ConcordiaPlan *plan;
+  ConcordiaSession    *session;
+  CTestRun             run;
+
+  c_test_run_create(host, &run, NULL);
+  c_test_patched_package(host, &run, &directory, "base", C_TEST_PLUGIN_BASE, "");
+  c_test_patched_package(host, &run, &directory, "failing", C_TEST_PLUGIN_FAILING, "");
+  c_test_patched_package(host, &run, &directory, "needy", NULL, C_TEST_REQUIRES("failing"));
+  plan    = concordia_plan_compute(&run.arena, run.catalog, &run.profile);
+  session = c_test_run_start(&run, NULL);
+
+  data = concordia_data_compute(&run.arena, run.catalog, plan, session);
+  C_TEST_REQUIRE(concordia_data_record_count(data, "mod") == 1U);
+  C_TEST_REQUIRE(concordia_data_record_get(data, "mod", "base") != NULL);
+
+  data = concordia_data_compute(&run.arena, run.catalog, plan, NULL);
+  C_TEST_REQUIRE(concordia_data_record_count(data, "mod") == 3U);
+
+  c_test_succeed(concordia_session_stop(session));
+  c_test_run_destroy(&run);
+}
+
 /* Summary: the loader trusts a binary's hash only for as long as its admission takes. */
 static void c_test_hash_trust(const CTestHost *host, const NexusPath *root) {
   static const byte other[NEXUS_HASH_SHA256_SIZE] = {7U};
@@ -659,6 +698,7 @@ int main(int argc, char **argv) {
   c_test_connection(&host, &root);
   c_test_connection_by_name(&host, &root);
   c_test_failure(&host, &root);
+  c_test_data(&host, &root);
   c_test_mismatches(&host, &root);
   c_test_hash_trust(&host, &root);
   c_test_journal(&host, &root);
