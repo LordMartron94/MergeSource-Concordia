@@ -12,6 +12,7 @@
 #define C_PLAN_CYCLE_SEPARATOR ", "
 #define C_PLAN_NAME_VERSION    "a provided name takes no version range"
 #define C_PLAN_EXCLUSIVE       "only one package may provide "
+#define C_PLAN_NAME_TAKEN      " is both a package and a provided name"
 #define C_PLAN_PRIORITY_USES   1U /* a use is tried before the "after" and "before" preferences */
 #define C_PLAN_PRIORITY_ORDER  0U
 
@@ -690,7 +691,17 @@ static CPlanClash c_plan_clash_find(const CPlan *plan, const boolean *is_loadabl
     count = c_plan_entries_get(&plan->nodes[i], C_MEMBER_PROVIDES, &entries);
 
     for (at = 0U; at < count; at++) {
-      const char *name = nexus_json_member_text_get(entries->items[at], C_MEMBER_NAME);
+      const char *name  = nexus_json_member_text_get(entries->items[at], C_MEMBER_NAME);
+      uint32      named = c_plan_node_find(plan, name);
+
+      /* The name of a package that loads: that package and this provider clash, and a package providing its own loses. */
+      if (named < plan->node_count && is_loadable[named]) {
+        found.loser           = plan->nodes[named].position > plan->nodes[i].position ? named : i;
+        found.other           = found.loser == i ? named : i;
+        found.incompatibility = NULL;
+        found.detail          = c_text_join(plan->arena, name, C_PLAN_NAME_TAKEN, "");
+        c_plan_clash_consider(plan, &clash, &found);
+      }
 
       if (!c_plan_name_check(plan, name) || c_plan_resolver_find(plan, name, NULL, is_loadable) < plan->node_count) {
         continue;

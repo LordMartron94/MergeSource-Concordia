@@ -383,6 +383,25 @@ static void c_test_exclusive(const NexusPath *root, NexusDataArena *arena) {
   C_TEST_PLAN("used_exclusive", used, three, "y@1.0.0 a@1.0.0\nPackage z is incompatible with y (ui): only one package may provide ui.");
 }
 
+/* Summary: of an enabled package and an enabled provider of its identifier, the one enabled later is left out. */
+static void c_test_name_taken(const NexusPath *root, NexusDataArena *arena) {
+  static const CTestPackage taken[] = {
+      {"a", "1.0.0", "\"requires\":[{\"id\":\"ui\"}]"}, {"p", "1.0.0", "\"provides\":[{\"name\":\"ui\"}]"}, {"ui", "1.0.0", ""}};
+  static const ConcordiaReference named[]    = {{"a", NULL}, {"ui", NULL}, {"p", NULL}};
+  static const ConcordiaReference provider[] = {{"a", NULL}, {"p", NULL}, {"ui", NULL}};
+  static const ConcordiaReference disabled[] = {{"a", NULL}, {"p", NULL}};
+  static const CTestPackage       itself[]   = {{"a", "1.0.0", "\"provides\":[{\"name\":\"a\"}]"}};
+  static const ConcordiaReference only_a[]   = {{"a", NULL}};
+
+  C_TEST_PLAN("provider_later", taken, named, "ui@1.0.0 a@1.0.0\nPackage p is incompatible with ui: ui is both a package and a provided name.");
+  C_TEST_PLAN("package_later", taken, provider,
+              "p@1.0.0"
+              "\nPackage ui is incompatible with p: ui is both a package and a provided name."
+              "\nPackage a was left out because ui was left out.");
+  C_TEST_PLAN("package_disabled", taken, disabled, "p@1.0.0 a@1.0.0");
+  C_TEST_PLAN("own_name", itself, only_a, "\nPackage a is incompatible with a: a is both a package and a provided name.");
+}
+
 typedef struct CTestRange {
   const char *range;
   const char *version;
@@ -603,6 +622,7 @@ int main(void) {
   c_test_incompatible(&root, &arena);
   c_test_resolved(&root, &arena);
   c_test_exclusive(&root, &arena);
+  c_test_name_taken(&root, &arena);
   c_test_ranges(&root, &arena);
   c_test_random_sets(&root, &arena);
 
