@@ -606,6 +606,127 @@ static void c_test_random_sets(const NexusPath *root, NexusDataArena *arena) {
   }
 }
 
+/*
+Summary: random sets that require provided names and break one another give the
+  same plan in any order of adding and enabling. No two parties to a clash load,
+  an exclusive name has one provider and a requirement of a name follows one.
+*/
+static void c_test_random_clashes(const NexusPath *root, NexusDataArena *arena) {
+  static const char *const    names[C_TEST_SET_SIZE] = {"a", "b", "c", "d", "e", "f", "g"};
+  static const ConcordiaTrust trust                  = {NULL, 0U, TRUE};
+  NexusRandomGenerator        generator;
+  NexusStringBuilder          builder;
+  NexusPath                   directories[C_TEST_SET_SIZE];
+  NexusPath                   set_directory;
+  char                        name[32];
+  CTestPackage                package;
+
+  ConcordiaProfile     profile;
+  ConcordiaCatalog    *catalog;
+  const ConcordiaPlan *plan;
+  const char          *first = NULL;
+  const char          *described;
+
+  uint32  order[C_TEST_SET_SIZE];
+  uint32  enabled_order[C_TEST_SET_SIZE];
+  uint32  position[C_TEST_SET_SIZE];
+  uint32  rival[C_TEST_SET_SIZE];
+  boolean is_provider[C_TEST_SET_SIZE];
+  boolean is_requirer[C_TEST_SET_SIZE];
+
+  uint32 set;
+  uint32 turn;
+  uint32 providers;
+  uint32 earlier;
+  uint32 i;
+  uint32 j;
+
+  nexus_random_generator_initialize_pcg32(&generator, C_TEST_SEED, 2U);
+
+  for (set = 0U; set < C_TEST_SETS; set++) {
+    (void)nexus_strings_string_format_with_truncation(name, NEXUS_SIZEOF(name), "clashes%u", set);
+    set_directory = c_test_path(root, name);
+    c_test_succeed(nexus_filesystem_directory_create(&set_directory));
+
+    for (i = 0U; i < C_TEST_SET_SIZE; i++) {
+      is_provider[i] = c_test_random(&generator, 3U) == 0U;
+      is_requirer[i] = !is_provider[i] && c_test_random(&generator, 3U) == 0U;
+      rival[i]       = (i + 1U + c_test_random(&generator, C_TEST_SET_SIZE - 1U)) % C_TEST_SET_SIZE;
+      builder        = nexus_strings_string_builder_create_growable(0U);
+      c_test_succeed(nexus_strings_string_builder_append_formatted(
+          &builder,
+          "\"incompatibilities\":[{\"id\":\"%s\",\"version\":\"1.0.0\",\"severity\":\"breaks\",\"reason\":\"r\","
+          "\"parties\":[{\"id\":\"%s\"},{\"id\":\"%s\"}]}]",
+          names[i], names[i], names[rival[i]]));
+
+      if (is_provider[i]) {
+        c_test_succeed(nexus_strings_string_builder_append(&builder, ",\"provides\":[{\"name\":\"ui\",\"exclusive\":true}]"));
+      }
+
+      if (is_requirer[i]) {
+        c_test_succeed(nexus_strings_string_builder_append(&builder, ",\"requires\":[{\"id\":\"ui\"}]"));
+      }
+
+      package.identifier = names[i];
+      package.version    = "1.0.0";
+      package.members    = nexus_strings_string_builder_string_get(&builder);
+      directories[i]     = c_test_package_write(&set_directory, &package);
+      nexus_strings_string_builder_destroy(&builder);
+    }
+
+    /* The order of enabling decides who loses, so it stays; the order of adding does not. */
+    c_test_shuffle(&generator, enabled_order, C_TEST_SET_SIZE);
+
+    for (turn = 0U; turn < C_TEST_ORDERS; turn++) {
+      catalog = concordia_catalog_create(arena);
+      nexus_memory_bytes_clear(&profile, NEXUS_SIZEOF(profile));
+      c_test_shuffle(&generator, order, C_TEST_SET_SIZE);
+
+      for (i = 0U; i < C_TEST_SET_SIZE; i++) {
+        c_test_succeed(concordia_catalog_package_add(catalog, &directories[order[i]], &trust));
+      }
+
+      for (i = 0U; i < C_TEST_SET_SIZE; i++) {
+        concordia_profile_enable(arena, &profile, names[enabled_order[i]], NULL);
+        position[i] = C_TEST_SET_SIZE;
+      }
+
+      plan      = concordia_plan_compute(arena, catalog, &profile);
+      described = c_test_plan_describe(arena, catalog, plan);
+
+      if (turn == 0U) {
+        first = described;
+      } else if (!nexus_strings_string_equals(described, first)) {
+        c_test_failure_report(__FILE__, __LINE__, described);
+      }
+
+      for (i = 0U; i < plan->count; i++) {
+        position[concordia_catalog_package_get(catalog, plan->order[i])->identifier[0] - 'a'] = i;
+      }
+
+      providers = 0U;
+      earlier   = C_TEST_SET_SIZE;
+
+      for (i = 0U; i < C_TEST_SET_SIZE; i++) {
+        C_TEST_REQUIRE(position[i] == C_TEST_SET_SIZE || position[rival[i]] == C_TEST_SET_SIZE);
+
+        if (is_provider[i] && position[i] != C_TEST_SET_SIZE) {
+          providers++;
+          earlier = position[i];
+        }
+      }
+
+      C_TEST_REQUIRE(providers <= 1U);
+
+      for (j = 0U; j < C_TEST_SET_SIZE; j++) {
+        if (is_requirer[j] && position[j] != C_TEST_SET_SIZE) {
+          C_TEST_REQUIRE(earlier < position[j]);
+        }
+      }
+    }
+  }
+}
+
 int main(void) {
   NexusDataArena arena;
   NexusPath      root;
@@ -625,6 +746,7 @@ int main(void) {
   c_test_name_taken(&root, &arena);
   c_test_ranges(&root, &arena);
   c_test_random_sets(&root, &arena);
+  c_test_random_clashes(&root, &arena);
 
   c_test_succeed(nexus_filesystem_directory_delete(&root, TRUE));
   nexus_data_arena_release(&arena);

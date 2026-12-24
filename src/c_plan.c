@@ -186,7 +186,7 @@ static uint32 c_plan_provider_find(const CPlan *plan, const char *name, uint32 f
 }
 
 /* Summary: TRUE when an enabled provider says that name is exclusive. */
-static boolean c_plan_name_check(const CPlan *plan, const char *name) {
+static boolean c_plan_exclusive_check(const CPlan *plan, const char *name) {
   const NexusJson *is_exclusive;
   uint32           i;
 
@@ -592,7 +592,7 @@ static uint32 c_plan_unchosen_report(CPlan *plan, const boolean *is_loadable) {
   for (i = 0U; i < plan->need_count; i++) {
     const CPlanNeed *need = &plan->needs[i];
 
-    if (!is_loadable[need->node] || !c_plan_name_check(plan, need->name) || c_plan_choice_find(plan, need->name) < plan->node_count ||
+    if (!is_loadable[need->node] || !c_plan_exclusive_check(plan, need->name) || c_plan_choice_find(plan, need->name) < plan->node_count ||
         c_plan_resolver_find(plan, need->name, NULL, is_loadable) < plan->node_count) {
       continue;
     }
@@ -703,7 +703,7 @@ static CPlanClash c_plan_clash_find(const CPlan *plan, const boolean *is_loadabl
         c_plan_clash_consider(plan, &clash, &found);
       }
 
-      if (!c_plan_name_check(plan, name) || c_plan_resolver_find(plan, name, NULL, is_loadable) < plan->node_count) {
+      if (!c_plan_exclusive_check(plan, name) || c_plan_resolver_find(plan, name, NULL, is_loadable) < plan->node_count) {
         continue;
       }
 
@@ -778,7 +778,7 @@ static void c_plan_warnings_report(CPlan *plan, const boolean *is_loadable) {
       clash.other = c_plan_keeper_find(plan, name, is_loadable);
       resolver    = c_plan_resolver_find(plan, name, NULL, is_loadable);
 
-      if (clash.other == i || resolver == plan->node_count || !c_plan_name_check(plan, name)) {
+      if (clash.other == i || resolver == plan->node_count || !c_plan_exclusive_check(plan, name)) {
         continue;
       }
 
