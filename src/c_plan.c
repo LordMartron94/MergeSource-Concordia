@@ -52,6 +52,7 @@ typedef struct CPlan {
   NexusDataArena         *arena;
   NexusDataArena         *scratch;
   const ConcordiaCatalog *catalog;
+  const ConcordiaProfile *profile;
 
   CPlanNode *nodes;
   uint32     node_count;
@@ -487,6 +488,63 @@ static boolean c_plan_record_check(const CPlan *plan, const CPlanRecord *record,
   return latest != earliest;
 }
 
+/* Summary: TRUE when the profile has an override of kind on subject, and on other when that is not NULL. */
+static boolean c_plan_override_check(const CPlan *plan, ConcordiaOverrideKind kind, const char *subject, const char *other) {
+  uint32 i;
+
+  for (i = 0U; i < plan->profile->override_count; i++) {
+    const ConcordiaOverride *override = &plan->profile->overrides[i];
+
+    if (override->kind == kind && nexus_strings_string_equals(override->subject, subject) &&
+        (other == NULL || (override->other != NULL && nexus_strings_string_equals(override->other, other)))) {
+      return TRUE;
+    }
+  }
+
+  return FALSE;
+}
+
+/*
+Summary: the first package by identifier that loads, is not switched off and
+  resolves the incompatibility at this version, or the node count.
+*/
+static uint32 c_plan_resolver_find(const CPlan *plan, const CPlanRecord *record, const boolean *is_loadable) {
+  const NexusJson *entries;
+  const char      *range;
+  boolean          holds;
+  uint32           count;
+  uint32           number;
+  uint32           i;
+
+  for (number = 0U; number < plan->node_count; number++) {
+    if (!is_loadable[number] || c_plan_override_check(plan, COK_IGNORE_RESOLVER, plan->nodes[number].identifier, NULL)) {
+      continue;
+    }
+
+    count = c_plan_entries_get(&plan->nodes[number], C_MEMBER_RESOLVES, &entries);
+
+    for (i = 0U; i < count; i++) {
+      if (!nexus_strings_string_equals(nexus_json_member_text_get(entries->items[i], C_MEMBER_ID), record->identifier)) {
+        continue;
+      }
+
+      range = nexus_json_member_text_get(entries->items[i], C_MEMBER_VERSION);
+      holds = TRUE;
+
+      /* The range was checked with the manifest, so it parses. */
+      if (range != NULL && !c_version_range_parse(range, record->version, &holds)) {
+        NEXUS_PROGRAM_PANIC("the version range \"%s\" of a verified manifest does not parse", range);
+      }
+
+      if (holds) {
+        return number;
+      }
+    }
+  }
+
+  return plan->node_count;
+}
+
 /* Summary: keeps the clash whose loser was enabled first. */
 static void c_plan_clash_consider(const CPlan *plan, CPlanClash *clash, const CPlanClash *found) {
   if (clash->loser == plan->node_count || plan->nodes[found->loser].position < plan->nodes[clash->loser].position) {
@@ -510,7 +568,8 @@ static CPlanClash c_plan_clash_find(const CPlan *plan, const boolean *is_loadabl
     const CPlanRecord *record   = &plan->records[i];
     const char        *severity = nexus_json_member_text_get(record->entry, C_MEMBER_SEVERITY);
 
-    if (!nexus_strings_string_equals(severity, C_SEVERITY_BREAKS) || !c_plan_record_check(plan, record, is_loadable, &found.loser, &found.other)) {
+    if (!nexus_strings_string_equals(severity, C_SEVERITY_BREAKS) || !c_plan_record_check(plan, record, is_loadable, &found.loser, &found.other) ||
+        c_plan_resolver_find(plan, record, is_loadable) < plan->node_count) {
       continue;
     }
 
@@ -523,7 +582,7 @@ static CPlanClash c_plan_clash_find(const CPlan *plan, const boolean *is_loadabl
 }
 
 /* Summary: the issue of a clash, for its loser. */
-static void c_plan_clash_report(CPlan *plan, const CPlanClash *clash, boolean is_warning) {
+static void c_plan_clash_report(CPlan *plan, const CPlanClash *clash, boolean is_warning, uint32 resolver) {
   ConcordiaIssue issue;
 
   nexus_memory_bytes_clear(&issue, NEXUS_SIZEOF(issue));
@@ -533,6 +592,11 @@ static void c_plan_clash_report(CPlan *plan, const CPlanClash *clash, boolean is
   issue.other           = plan->nodes[clash->other].identifier;
   issue.incompatibility = clash->incompatibility;
   issue.detail          = clash->detail;
+
+  if (resolver < plan->node_count) {
+    issue.resolved_by = plan->nodes[resolver].identifier;
+  }
+
   c_plan_issue_add(plan, &issue);
 }
 
@@ -550,7 +614,7 @@ static void c_plan_warnings_report(CPlan *plan, const boolean *is_loadable) {
 
     clash.incompatibility = record->identifier;
     clash.detail          = nexus_json_member_text_get(record->entry, C_MEMBER_REASON);
-    c_plan_clash_report(plan, &clash, TRUE);
+    c_plan_clash_report(plan, &clash, TRUE, c_plan_resolver_find(plan, record, is_loadable));
   }
 }
 
@@ -616,6 +680,7 @@ const ConcordiaPlan *concordia_plan_compute(NexusDataArena *arena, const Concord
   planning.arena   = arena;
   planning.scratch = &scratch;
   planning.catalog = catalog;
+  planning.profile = profile;
 
   refused = concordia_catalog_issues_get(catalog);
 
@@ -648,7 +713,7 @@ const ConcordiaPlan *concordia_plan_compute(NexusDataArena *arena, const Concord
       break;
     }
 
-    c_plan_clash_report(&planning, &clash, FALSE);
+    c_plan_clash_report(&planning, &clash, FALSE, planning.node_count);
     is_unavailable[clash.loser] = TRUE;
   }
 

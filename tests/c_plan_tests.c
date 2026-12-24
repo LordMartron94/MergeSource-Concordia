@@ -295,6 +295,49 @@ static void c_test_incompatible(const NexusPath *root, NexusDataArena *arena) {
   C_TEST_PLAN("newest_record", revised, both, "a@1.0.0 b@1.0.0\nPackage b is incompatible with a (x): r.");
 }
 
+/*
+Summary: a package that loads and resolves an incompatibility lets every party
+  load, within its version range and until the profile switches it off.
+*/
+static void c_test_resolved(const NexusPath *root, NexusDataArena *arena) {
+  static const CTestPackage       patched[] = {{"a", "1.0.0", ""},
+                                               {"b", "1.0.0", C_TEST_CLASH("x", "1.2.0", "breaks", "a", "b")},
+                                               {"r", "1.0.0", "\"resolves\":[{\"id\":\"x\",\"version\":\"^1.0.0\"}]"},
+                                               {"s", "1.0.0", "\"resolves\":[{\"id\":\"x\"}]"}};
+  static const ConcordiaReference without[] = {{"a", NULL}, {"b", NULL}};
+  static const ConcordiaReference with[]    = {{"a", NULL}, {"b", NULL}, {"r", NULL}};
+  static const ConcordiaReference two[]     = {{"a", NULL}, {"b", NULL}, {"s", NULL}, {"r", NULL}};
+  static const ConcordiaOverride  off[]     = {{COK_IGNORE_RESOLVER, "r", NULL}};
+  static const CTestPackage       stale[]   = {{"a", "1.0.0", ""},
+                                               {"b", "1.0.0", C_TEST_CLASH("x", "2.0.0", "breaks", "a", "b")},
+                                               {"r", "1.0.0", "\"resolves\":[{\"id\":\"x\",\"version\":\"^1.0.0\"}]"}};
+  static const CTestPackage       broken[]  = {{"a", "1.0.0", ""},
+                                               {"b", "1.0.0", C_TEST_CLASH("x", "1.0.0", "breaks", "a", "b")},
+                                               {"r", "1.0.0", "\"requires\":[{\"id\":\"gone\"}],\"resolves\":[{\"id\":\"x\"}]"}};
+  static const CTestPackage       lost[]    = {{"a", "1.0.0", C_TEST_CLASH("y", "1.0.0", "breaks", "a", "r")},
+                                               {"b", "1.0.0", C_TEST_CLASH("x", "1.0.0", "breaks", "a", "b")},
+                                               {"r", "1.0.0", "\"resolves\":[{\"id\":\"x\"}]"}};
+  static const CTestPackage       warned[]  = {
+      {"a", "1.0.0", ""}, {"b", "1.0.0", C_TEST_CLASH("x", "1.0.0", "warns", "a", "b")}, {"r", "1.0.0", "\"resolves\":[{\"id\":\"x\"}]"}};
+
+  C_TEST_PLAN("clashing", patched, without, "a@1.0.0\nPackage b is incompatible with a (x): r.");
+  C_TEST_PLAN("resolved", patched, with, "a@1.0.0 b@1.0.0 r@1.0.0\nPackage b is incompatible with a (x), resolved by r: r.");
+  C_TEST_PLAN("resolved_twice", patched, two, "a@1.0.0 b@1.0.0 r@1.0.0 s@1.0.0\nPackage b is incompatible with a (x), resolved by r: r.");
+  C_TEST_PLAN_OVERRIDDEN("switched_off", patched, with, off, "a@1.0.0 r@1.0.0\nPackage b is incompatible with a (x): r.");
+  C_TEST_PLAN_OVERRIDDEN("another_resolves", patched, two, off,
+                         "a@1.0.0 b@1.0.0 r@1.0.0 s@1.0.0\nPackage b is incompatible with a (x), resolved by s: r.");
+  C_TEST_PLAN("stale_resolver", stale, with, "a@1.0.0 r@1.0.0\nPackage b is incompatible with a (x): r.");
+  C_TEST_PLAN("broken_resolver", broken, with,
+              "a@1.0.0"
+              "\nPackage r requires gone, which is missing."
+              "\nPackage b is incompatible with a (x): r.");
+  C_TEST_PLAN("losing_resolver", lost, with,
+              "a@1.0.0"
+              "\nPackage r is incompatible with a (y): r."
+              "\nPackage b is incompatible with a (x): r.");
+  C_TEST_PLAN("resolved_warning", warned, with, "a@1.0.0 b@1.0.0 r@1.0.0\nPackage b is incompatible with a (x), resolved by r: r.");
+}
+
 typedef struct CTestRange {
   const char *range;
   const char *version;
@@ -513,6 +556,7 @@ int main(void) {
   c_test_cycles(&root, &arena);
   c_test_provided(&root, &arena);
   c_test_incompatible(&root, &arena);
+  c_test_resolved(&root, &arena);
   c_test_ranges(&root, &arena);
   c_test_random_sets(&root, &arena);
 
