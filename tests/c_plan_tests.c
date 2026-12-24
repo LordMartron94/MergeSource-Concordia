@@ -61,7 +61,8 @@ Summary: adds the packages to a catalog, enables the references and requires the
   plan to read as expected.
 */
 static void c_test_plan(const NexusPath *root, NexusDataArena *arena, const char *name, const CTestPackage *packages, uint32 package_count,
-                        const ConcordiaReference *enabled, uint32 enabled_count, const char *expected, int line) {
+                        const ConcordiaReference *enabled, uint32 enabled_count, const ConcordiaOverride *overrides, uint32 override_count,
+                        const char *expected, int line) {
   static const ConcordiaTrust trust = {NULL, 0U, TRUE};
   ConcordiaProfile            profile;
   ConcordiaCatalog           *catalog;
@@ -85,6 +86,10 @@ static void c_test_plan(const NexusPath *root, NexusDataArena *arena, const char
     concordia_profile_enable(arena, &profile, enabled[i].identifier, enabled[i].version);
   }
 
+  for (i = 0U; i < override_count; i++) {
+    concordia_profile_override_add(arena, &profile, &overrides[i]);
+  }
+
   described = c_test_plan_describe(arena, catalog, concordia_plan_compute(arena, catalog, &profile));
 
   if (!nexus_strings_string_equals(described, expected)) {
@@ -94,7 +99,10 @@ static void c_test_plan(const NexusPath *root, NexusDataArena *arena, const char
 
 #define C_TEST_COUNT(array) ((uint32)(NEXUS_SIZEOF(array) / NEXUS_SIZEOF((array)[0])))
 #define C_TEST_PLAN(name, packages, enabled, expected)                                                                                               \
-  c_test_plan(root, arena, name, packages, C_TEST_COUNT(packages), enabled, C_TEST_COUNT(enabled), expected, __LINE__)
+  c_test_plan(root, arena, name, packages, C_TEST_COUNT(packages), enabled, C_TEST_COUNT(enabled), NULL, 0U, expected, __LINE__)
+#define C_TEST_PLAN_OVERRIDDEN(name, packages, enabled, overrides, expected)                                                                         \
+  c_test_plan(root, arena, name, packages, C_TEST_COUNT(packages), enabled, C_TEST_COUNT(enabled), overrides, C_TEST_COUNT(overrides), expected,     \
+              __LINE__)
 
 /* Summary: a package follows what it requires, ties go by identifier and only enabled packages are planned. */
 static void c_test_order(const NexusPath *root, NexusDataArena *arena) {
@@ -201,6 +209,47 @@ static void c_test_cycles(const NexusPath *root, NexusDataArena *arena) {
   C_TEST_PLAN("refused", refused, only_a, "a@1.0.0\nPackage bad was rejected: unknown member \"colour\".");
 }
 
+/* Summary: a requirement or use of a provided name is met by any provider, and follows every one of them. */
+static void c_test_provided(const NexusPath *root, NexusDataArena *arena) {
+  static const CTestPackage       several[] = {{"a", "1.0.0", "\"requires\":[{\"id\":\"ui\"}]"},
+                                               {"y", "1.0.0", "\"provides\":[{\"name\":\"ui\"}]"},
+                                               {"z", "1.0.0", "\"provides\":[{\"name\":\"ui\",\"exclusive\":false}]"}};
+  static const ConcordiaReference three[]   = {{"a", NULL}, {"z", NULL}, {"y", NULL}};
+  static const CTestPackage       broken[]  = {{"a", "1.0.0", "\"requires\":[{\"id\":\"ui\"}]"},
+                                               {"y", "1.0.0", "\"requires\":[{\"id\":\"gone\"}],\"provides\":[{\"name\":\"ui\"}]"},
+                                               {"z", "1.0.0", "\"provides\":[{\"name\":\"ui\"}]"}};
+  static const ConcordiaReference two[]     = {{"a", NULL}, {"y", NULL}};
+  static const ConcordiaReference only_a[]  = {{"a", NULL}};
+  static const CTestPackage       looped[]  = {{"a", "1.0.0", "\"requires\":[{\"id\":\"ui\"}]"},
+                                               {"b", "1.0.0", "\"requires\":[{\"id\":\"a\"}],\"provides\":[{\"name\":\"ui\"}]"},
+                                               {"z", "1.0.0", "\"provides\":[{\"name\":\"ui\"}]"}};
+  static const ConcordiaReference pair[]    = {{"a", NULL}, {"b", NULL}};
+  static const CTestPackage       ranged[]  = {{"a", "1.0.0", "\"requires\":[{\"id\":\"ui\",\"version\":\"*\"}]"},
+                                               {"b", "1.0.0", "\"uses\":[{\"id\":\"ui\",\"version\":\"^1.0.0\"}]"},
+                                               {"z", "1.0.0", "\"provides\":[{\"name\":\"ui\"}]"}};
+  static const CTestPackage       used[]    = {{"a", "1.0.0", "\"uses\":[{\"id\":\"ui\"}]"}, {"z", "1.0.0", "\"provides\":[{\"name\":\"ui\"}]"}};
+  static const ConcordiaReference a_z[]     = {{"a", NULL}, {"z", NULL}};
+  static const ConcordiaReference a_b_z[]   = {{"a", NULL}, {"b", NULL}, {"z", NULL}};
+
+  C_TEST_PLAN("several", several, three, "y@1.0.0 z@1.0.0 a@1.0.0");
+  C_TEST_PLAN("one_broken", broken, three,
+              "z@1.0.0 a@1.0.0"
+              "\nPackage y requires gone, which is missing.");
+  C_TEST_PLAN("all_broken", broken, two,
+              "\nPackage y requires gone, which is missing."
+              "\nPackage a was left out because y was left out.");
+  C_TEST_PLAN("unprovided", several, only_a, "\nPackage a requires ui, which is missing: it is installed but not enabled.");
+  C_TEST_PLAN("loop_avoided", looped, a_b_z, "z@1.0.0 a@1.0.0 b@1.0.0");
+  C_TEST_PLAN("loop", looped, pair,
+              "\nPackage a is part of a dependency cycle: a, b, a."
+              "\nPackage b is part of a dependency cycle: a, b, a.");
+  C_TEST_PLAN("ranged_name", ranged, a_b_z,
+              "b@1.0.0 z@1.0.0"
+              "\nPackage a requires another version of ui: a provided name takes no version range."
+              "\nPackage b uses ui at a version it does not accept, so it loads without it: a provided name takes no version range.");
+  C_TEST_PLAN("used_name", used, a_z, "z@1.0.0 a@1.0.0");
+}
+
 typedef struct CTestRange {
   const char *range;
   const char *version;
@@ -262,7 +311,7 @@ static void c_test_ranges(const NexusPath *root, NexusDataArena *arena) {
     }
 
     (void)nexus_strings_string_format_with_truncation(name, NEXUS_SIZEOF(name), "range%u", i);
-    c_test_plan(root, arena, name, packages, 2U, both, 2U, expected, ranges[i].line);
+    c_test_plan(root, arena, name, packages, 2U, both, 2U, NULL, 0U, expected, ranges[i].line);
   }
 
   for (i = 0U; i < C_TEST_COUNT(malformed) * C_TEST_COUNT(places); i++) {
@@ -272,7 +321,7 @@ static void c_test_ranges(const NexusPath *root, NexusDataArena *arena) {
     packages[0].version    = "1.0.0";
     packages[0].members    = members;
     (void)nexus_strings_string_format_with_truncation(name, NEXUS_SIZEOF(name), "malformed%u", i);
-    c_test_plan(root, arena, name, packages, 1U, both, 0U, "\nPackage a was rejected: \"version\" has the wrong form.", __LINE__);
+    c_test_plan(root, arena, name, packages, 1U, both, 0U, NULL, 0U, "\nPackage a was rejected: \"version\" has the wrong form.", __LINE__);
   }
 }
 
@@ -417,6 +466,7 @@ int main(void) {
   c_test_wrong_version(&root, &arena);
   c_test_preferences(&root, &arena);
   c_test_cycles(&root, &arena);
+  c_test_provided(&root, &arena);
   c_test_ranges(&root, &arena);
   c_test_random_sets(&root, &arena);
 
