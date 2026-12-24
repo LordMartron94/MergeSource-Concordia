@@ -160,3 +160,10 @@ Summary: reads and verifies the package in a directory. What is wrong with the
 */
 extern NEXUS_NODISCARD NexusError *c_package_verify(NexusDataArena *arena, const NexusPath *directory, const ConcordiaTrust *trust,
                                                     CVerification *out_verification);
+
+/*
+Summary: verifies a package the application supplies, which has no files: its
+  manifest, and patches_json (may be NULL) kept as its one patch file, both
+  copied into the arena.
+*/
+extern void c_package_memory_verify(NexusDataArena *arena, const char *manifest_json, const char *patches_json, CVerification *out_verification);

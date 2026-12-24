@@ -17,6 +17,51 @@
 #define C_CLOSE_PARENTHESIS ")"
 #define C_QUOTE             "\""
 
+/* Summary: parses a manifest and checks its form; NULL when it is refused. */
+static const NexusJson *c_package_manifest_parse(NexusDataArena *arena, const char *text, uint_large size, CVerification *out_verification) {
+  const NexusJson *manifest;
+  const char      *fault;
+  NexusError      *error;
+
+  error = nexus_json_parse(arena, text, size, &manifest);
+
+  if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
+    out_verification->detail = c_text_join(arena, C_FAULT_NOT_JSON, error->message, C_CLOSE_PARENTHESIS);
+
+    return NULL;
+  }
+
+  out_verification->identifier = nexus_json_member_text_get(manifest, C_MEMBER_ID);
+
+  /* An empty identifier names nothing in an issue. */
+  if (out_verification->identifier != NULL && out_verification->identifier[0] == '\0') {
+    out_verification->identifier = NULL;
+  }
+
+  fault = c_manifest_check(arena, manifest);
+
+  if (fault != NULL) {
+    out_verification->detail = fault;
+
+    return NULL;
+  }
+
+  return manifest;
+}
+
+/* Summary: the package a checked manifest describes, with no directory, signature or patches. */
+static CPackage *c_package_create(NexusDataArena *arena, const NexusJson *manifest) {
+  CPackage *package = (CPackage *)nexus_data_arena_allocate(arena, NEXUS_SIZEOF(*package));
+
+  package->package.identifier = nexus_json_member_text_get(manifest, C_MEMBER_ID);
+  package->package.name       = nexus_json_member_text_get(manifest, C_MEMBER_NAME);
+  package->package.has_binary = nexus_json_member_get(manifest, C_MEMBER_BINARY) != NULL;
+  package->package.manifest   = manifest;
+  (void)c_version_parse(nexus_json_member_text_get(manifest, C_MEMBER_VERSION), &package->package.version);
+
+  return package;
+}
+
 /* A file the manifest lists. The path comes first, for c_path_compare. */
 typedef struct CListed {
   const char *path;
@@ -173,26 +218,9 @@ NexusError *c_package_verify(NexusDataArena *arena, const NexusPath *directory, 
     return error;
   }
 
-  error = nexus_json_parse(arena, (const char *)bytes, size, &manifest);
+  manifest = c_package_manifest_parse(arena, (const char *)bytes, size, out_verification);
 
-  if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
-    out_verification->detail = c_text_join(arena, C_FAULT_NOT_JSON, error->message, C_CLOSE_PARENTHESIS);
-
-    return NEXUS_PROGRAM_ERROR_SUCCESS();
-  }
-
-  out_verification->identifier = nexus_json_member_text_get(manifest, C_MEMBER_ID);
-
-  /* An empty identifier names nothing in an issue. */
-  if (out_verification->identifier != NULL && out_verification->identifier[0] == '\0') {
-    out_verification->identifier = NULL;
-  }
-
-  fault = c_manifest_check(arena, manifest);
-
-  if (fault != NULL) {
-    out_verification->detail = fault;
-
+  if (manifest == NULL) {
     return NEXUS_PROGRAM_ERROR_SUCCESS();
   }
 
@@ -226,14 +254,9 @@ NexusError *c_package_verify(NexusDataArena *arena, const NexusPath *directory, 
     return NEXUS_PROGRAM_ERROR_SUCCESS();
   }
 
-  package                     = (CPackage *)nexus_data_arena_allocate(arena, NEXUS_SIZEOF(*package));
-  package->package.identifier = out_verification->identifier;
-  package->package.name       = nexus_json_member_text_get(manifest, C_MEMBER_NAME);
-  package->package.directory  = nexus_data_arena_text_copy(arena, resolved.buffer, resolved.path_length);
-  package->package.is_signed  = has_signature;
-  package->package.has_binary = nexus_json_member_get(manifest, C_MEMBER_BINARY) != NULL;
-  package->package.manifest   = manifest;
-  (void)c_version_parse(nexus_json_member_text_get(manifest, C_MEMBER_VERSION), &package->package.version);
+  package                    = c_package_create(arena, manifest);
+  package->package.directory = nexus_data_arena_text_copy(arena, resolved.buffer, resolved.path_length);
+  package->package.is_signed = has_signature;
 
   patches              = nexus_json_member_get(manifest, C_MEMBER_PATCHES);
   package->patch_count = patches == NULL ? 0U : patches->count;
@@ -258,6 +281,47 @@ NexusError *c_package_verify(NexusDataArena *arena, const NexusPath *directory, 
   out_verification->package = package;
 
   return NEXUS_PROGRAM_ERROR_SUCCESS();
+}
+
+void c_package_memory_verify(NexusDataArena *arena, const char *manifest_json, const char *patches_json, CVerification *out_verification) {
+  const NexusJson *manifest;
+  const NexusJson *listed;
+  const char      *fault;
+  CPackage        *package;
+
+  nexus_memory_bytes_clear(out_verification, NEXUS_SIZEOF(*out_verification));
+  out_verification->kind = CIK_REJECTED_MANIFEST;
+
+  manifest = c_package_manifest_parse(arena, manifest_json, nexus_strings_string_length_get(manifest_json), out_verification);
+
+  if (manifest == NULL) {
+    return;
+  }
+
+  /* There are no files, so a manifest that names one is refused. */
+  fault  = c_manifest_references_check(arena, manifest, NULL, 0U);
+  listed = nexus_json_member_get(manifest, C_MEMBER_FILES);
+
+  if (fault == NULL && listed != NULL && listed->count > 0U) {
+    fault = c_text_join(arena, C_QUOTE, listed->keys[0], C_FAULT_MISSING);
+  }
+
+  if (fault != NULL) {
+    out_verification->detail = fault;
+
+    return;
+  }
+
+  package = c_package_create(arena, manifest);
+
+  if (patches_json != NULL) {
+    package->patches         = (CPatch *)nexus_data_arena_allocate(arena, NEXUS_SIZEOF(*package->patches));
+    package->patch_count     = 1U;
+    package->patches[0].size = nexus_strings_string_length_get(patches_json);
+    package->patches[0].text = nexus_data_arena_text_copy(arena, patches_json, package->patches[0].size);
+  }
+
+  out_verification->package = package;
 }
 
 /*
