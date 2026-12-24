@@ -323,8 +323,7 @@ static boolean c_session_requirement_is_waived(const CSessionEntry *entries, uin
     }
 
     for (other = number + 1U; other < entry_count; other++) {
-      if (nexus_strings_string_equals(entries[other].package->identifier, issue->other) &&
-          c_session_package_is_named(entries[other].package, name)) {
+      if (nexus_strings_string_equals(entries[other].package->identifier, issue->other) && c_session_package_is_named(entries[other].package, name)) {
         return TRUE;
       }
     }

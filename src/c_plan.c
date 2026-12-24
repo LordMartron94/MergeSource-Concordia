@@ -152,20 +152,20 @@ static boolean c_plan_forced_check(const CPlan *plan, uint32 later, uint32 earli
   return later != earlier && c_plan_override_check(plan, COK_ORDER_AFTER, plan->nodes[later].identifier, plan->nodes[earlier].identifier);
 }
 
-static void c_plan_waiver_add(CPlan *plan, uint32 from, uint32 to) {
+static void c_plan_waiver_add(CPlan *plan, uint32 needed, uint32 dependent) {
   CPlanWaiver waiver;
 
-  waiver.from = from;
-  waiver.to   = to;
+  waiver.from = needed;
+  waiver.to   = dependent;
   c_list_append(plan->scratch, (void **)&plan->waivers, &plan->waiver_count, &plan->waiver_capacity, &waiver, NEXUS_SIZEOF(waiver));
 }
 
-/* Summary: orders "to" after the "from" it requires, unless the profile forces the two the other way round. */
-static void c_plan_requirement_add(CPlan *plan, uint32 from, uint32 to) {
-  if (c_plan_forced_check(plan, from, to)) {
-    c_plan_waiver_add(plan, from, to);
+/* Summary: orders dependent after the needed one it requires, unless the profile forces the two the other way round. */
+static void c_plan_requirement_add(CPlan *plan, uint32 needed, uint32 dependent) {
+  if (c_plan_forced_check(plan, needed, dependent)) {
+    c_plan_waiver_add(plan, needed, dependent);
   } else {
-    c_plan_edge_add(plan, from, to, OEK_REQUIRES, 0U);
+    c_plan_edge_add(plan, needed, dependent, OEK_REQUIRES, 0U);
   }
 }
 
@@ -648,8 +648,8 @@ static void c_plan_waivers_report(CPlan *plan, const OrdoNodeState *states) {
   uint32 i;
 
   for (i = 0U; i < plan->waiver_count; i++) {
-    const char    *from = plan->nodes[plan->waivers[i].from].identifier;
-    const char    *to   = plan->nodes[plan->waivers[i].to].identifier;
+    const char    *needed    = plan->nodes[plan->waivers[i].from].identifier;
+    const char    *dependent = plan->nodes[plan->waivers[i].to].identifier;
     ConcordiaIssue issue;
 
     if (states[plan->waivers[i].from] != ONS_ORDERED || states[plan->waivers[i].to] != ONS_ORDERED) {
@@ -659,9 +659,9 @@ static void c_plan_waivers_report(CPlan *plan, const OrdoNodeState *states) {
     nexus_memory_bytes_clear(&issue, NEXUS_SIZEOF(issue));
     issue.kind          = CIK_CYCLE;
     issue.is_overridden = TRUE;
-    issue.package       = to;
-    issue.other         = from;
-    issue.detail        = c_text_join(plan->arena, c_text_join(plan->arena, from, C_PLAN_CYCLE_SEPARATOR, to), C_PLAN_CYCLE_SEPARATOR, from);
+    issue.package       = dependent;
+    issue.other         = needed;
+    issue.detail = c_text_join(plan->arena, c_text_join(plan->arena, needed, C_PLAN_CYCLE_SEPARATOR, dependent), C_PLAN_CYCLE_SEPARATOR, needed);
     c_plan_issue_add(plan, &issue);
   }
 }
@@ -1221,7 +1221,6 @@ const ConcordiaPlan *concordia_plan_compute(NexusDataArena *arena, const Concord
       continue;
     }
 
-
     refused_node = c_plan_unchosen_report(&planning, is_loadable);
 
     if (refused_node < planning.node_count) {
@@ -1251,7 +1250,7 @@ const ConcordiaPlan *concordia_plan_compute(NexusDataArena *arena, const Concord
 
   for (i = 0U; i < planning.node_count; i++) {
     ConcordiaIssue issue;
-    uint32         via   = blockers[i];
+    uint32         via = blockers[i];
     uint32         cause;
 
     if (ordered.states[i] == ONS_IN_CYCLE) {

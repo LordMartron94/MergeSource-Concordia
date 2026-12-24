@@ -102,8 +102,8 @@ static void c_test_round_trip(const NexusPath *root, NexusDataArena *arena) {
                                                  {COK_CHOOSE_PROVIDER, "ui", "p"},        {COK_ORDER_AFTER, "a", "b"}};
   static const ConcordiaProfile   given       = {"Mine", enabled, 3U, overrides, 6U};
   ConcordiaProfile                read;
-  NexusPath                       path        = c_test_path(root, "profile.json");
-  boolean                         found       = FALSE;
+  NexusPath                       path  = c_test_path(root, "profile.json");
+  boolean                         found = FALSE;
   uint32                          i;
 
   c_test_succeed(concordia_profile_write(&path, &given));
@@ -151,29 +151,28 @@ static void c_test_absent(const NexusPath *root, NexusDataArena *arena) {
 
 /* Summary: a malformed profile, an unknown format number or member and an unreadable path are errors. */
 static void c_test_malformed(const NexusPath *root, NexusDataArena *arena) {
-  static const char *const texts[] = {
-      "",
-      "[]",
-      "{}",
-      "{\"concordia\":2}",
-      C_TEST_OPENING "\"colour\":1}",
-      C_TEST_OPENING "\"name\":1}",
-      C_TEST_OPENING "\"enabled\":{}}",
-      C_TEST_OPENING "\"enabled\":[1]}",
-      C_TEST_OPENING "\"enabled\":[{}]}",
-      C_TEST_OPENING "\"enabled\":[{\"id\":\"a\",\"colour\":1}]}",
-      C_TEST_OPENING "\"enabled\":[{\"id\":\"a\",\"version\":1}]}",
-      C_TEST_OPENING "\"overrides\":[{\"subject\":\"a\"}]}",
-      C_TEST_OPENING "\"overrides\":[{\"kind\":\"ignore-resolver\"}]}",
-      C_TEST_OPENING "\"overrides\":[{\"kind\":\"ignore-trust\",\"subject\":\"a\"}]}",
-      C_TEST_OPENING "\"overrides\":[{\"kind\":\"ignore-version\",\"subject\":\"a\"}]}",
-      C_TEST_OPENING "\"overrides\":[{\"kind\":\"choose-provider\",\"subject\":\"a\"}]}",
-      C_TEST_OPENING "\"overrides\":[{\"kind\":\"order-after\",\"subject\":\"a\"}]}"};
-  ConcordiaProfile read;
-  NexusPath        path = c_test_path(root, "bad.json");
-  NexusError      *error;
-  boolean          found;
-  uint32           i;
+  static const char *const texts[] = {"",
+                                      "[]",
+                                      "{}",
+                                      "{\"concordia\":2}",
+                                      C_TEST_OPENING "\"colour\":1}",
+                                      C_TEST_OPENING "\"name\":1}",
+                                      C_TEST_OPENING "\"enabled\":{}}",
+                                      C_TEST_OPENING "\"enabled\":[1]}",
+                                      C_TEST_OPENING "\"enabled\":[{}]}",
+                                      C_TEST_OPENING "\"enabled\":[{\"id\":\"a\",\"colour\":1}]}",
+                                      C_TEST_OPENING "\"enabled\":[{\"id\":\"a\",\"version\":1}]}",
+                                      C_TEST_OPENING "\"overrides\":[{\"subject\":\"a\"}]}",
+                                      C_TEST_OPENING "\"overrides\":[{\"kind\":\"ignore-resolver\"}]}",
+                                      C_TEST_OPENING "\"overrides\":[{\"kind\":\"ignore-trust\",\"subject\":\"a\"}]}",
+                                      C_TEST_OPENING "\"overrides\":[{\"kind\":\"ignore-version\",\"subject\":\"a\"}]}",
+                                      C_TEST_OPENING "\"overrides\":[{\"kind\":\"choose-provider\",\"subject\":\"a\"}]}",
+                                      C_TEST_OPENING "\"overrides\":[{\"kind\":\"order-after\",\"subject\":\"a\"}]}"};
+  ConcordiaProfile         read;
+  NexusPath                path = c_test_path(root, "bad.json");
+  NexusError              *error;
+  boolean                  found;
+  uint32                   i;
 
   for (i = 0U; i < (uint32)(NEXUS_SIZEOF(texts) / NEXUS_SIZEOF(texts[0])); i++) {
     c_test_file_write(root, "bad.json", texts[i]);

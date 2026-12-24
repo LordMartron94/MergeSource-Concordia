@@ -50,9 +50,9 @@ static const CTestSentence c_test_sentences[] = {
 
 /* Summary: nothing silences a trust, manifest, load or interface problem, or one that no override addresses. */
 static void c_test_unsilenced(void) {
-  static const ConcordiaIssueKind kinds[] = {CIK_REJECTED_MANIFEST,   CIK_UNTRUSTED,      CIK_DUPLICATE,
-                                             CIK_MISSING_REQUIREMENT, CIK_FIELD_SET_TWICE, CIK_INVALID_PATCH,
-                                             CIK_HOOK_REPLACED_TWICE, CIK_REQUIREMENT_LEFT_OUT, CIK_LOAD_FAILED};
+  static const ConcordiaIssueKind kinds[] = {CIK_REJECTED_MANIFEST, CIK_UNTRUSTED,     CIK_DUPLICATE,           CIK_MISSING_REQUIREMENT,
+                                             CIK_FIELD_SET_TWICE,   CIK_INVALID_PATCH, CIK_HOOK_REPLACED_TWICE, CIK_REQUIREMENT_LEFT_OUT,
+                                             CIK_LOAD_FAILED};
   ConcordiaOverride               override;
   ConcordiaIssue                  issue;
   uint32                          i;

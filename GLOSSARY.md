@@ -33,6 +33,10 @@ _Avoid_: Registry, repository
 **Profile**:
 The user's choices: which packages are enabled, at which version, and the overrides.
 
+**Override**:
+A choice in a profile against what the packages declare, such as an ignored version range or a forced order. No override silences a trust or interface check.
+_Avoid_: Exception, suppression
+
 **Plan**:
 The enabled packages that load, in order, with an issue for each problem.
 

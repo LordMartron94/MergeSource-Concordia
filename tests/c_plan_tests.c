@@ -432,13 +432,12 @@ Summary: an ignored incompatibility leaves nothing out and is still reported,
   as overridden: at any version, at one, or within a range.
 */
 static void c_test_ignored_incompatibility(const NexusPath *root, NexusDataArena *arena) {
-  static const CTestPackage pair[] = {{"a", "1.0.0", ""},
-                                      {"b", "1.0.0", C_TEST_CLASH("x", "1.2.0", "breaks", "a", "b")},
-                                      {"r", "1.0.0", "\"resolves\":[{\"id\":\"x\"}]"}};
-  static const CTestPackage warned[] = {{"a", "1.0.0", ""}, {"b", "1.0.0", C_TEST_CLASH("x", "1.0.0", "warns", "a", "b")}};
-  static const CTestPackage rivals[] = {{"a", "1.0.0", "\"requires\":[{\"id\":\"ui\"}]"},
-                                        {"y", "1.0.0", "\"provides\":[{\"name\":\"ui\",\"exclusive\":true}]"},
-                                        {"z", "1.0.0", "\"provides\":[{\"name\":\"ui\"}]"}};
+  static const CTestPackage pair[] = {
+      {"a", "1.0.0", ""}, {"b", "1.0.0", C_TEST_CLASH("x", "1.2.0", "breaks", "a", "b")}, {"r", "1.0.0", "\"resolves\":[{\"id\":\"x\"}]"}};
+  static const CTestPackage       warned[]   = {{"a", "1.0.0", ""}, {"b", "1.0.0", C_TEST_CLASH("x", "1.0.0", "warns", "a", "b")}};
+  static const CTestPackage       rivals[]   = {{"a", "1.0.0", "\"requires\":[{\"id\":\"ui\"}]"},
+                                                {"y", "1.0.0", "\"provides\":[{\"name\":\"ui\",\"exclusive\":true}]"},
+                                                {"z", "1.0.0", "\"provides\":[{\"name\":\"ui\"}]"}};
   static const ConcordiaReference both[]     = {{"a", NULL}, {"b", NULL}};
   static const ConcordiaReference resolved[] = {{"a", NULL}, {"b", NULL}, {"r", NULL}};
   static const ConcordiaReference three[]    = {{"a", NULL}, {"y", NULL}, {"z", NULL}};
@@ -472,9 +471,8 @@ Summary: a forced order beats a preference silently and a requirement by the
 static void c_test_forced_order(const NexusPath *root, NexusDataArena *arena) {
   static const CTestPackage       loose[]   = {{"a", "1.0.0", ""}, {"b", "1.0.0", "\"after\":[\"a\"]"}};
   static const CTestPackage       needed[]  = {{"a", "1.0.0", ""}, {"b", "1.0.0", "\"requires\":[{\"id\":\"a\"}]"}};
-  static const CTestPackage       mutual[]  = {{"a", "1.0.0", "\"requires\":[{\"id\":\"b\"}]"},
-                                               {"b", "1.0.0", "\"requires\":[{\"id\":\"a\"}]"}};
-  static const CTestPackage       long_[]   = {{"a", "1.0.0", "\"requires\":[{\"id\":\"b\"}]"},
+  static const CTestPackage       mutual[]  = {{"a", "1.0.0", "\"requires\":[{\"id\":\"b\"}]"}, {"b", "1.0.0", "\"requires\":[{\"id\":\"a\"}]"}};
+  static const CTestPackage       chained[] = {{"a", "1.0.0", "\"requires\":[{\"id\":\"b\"}]"},
                                                {"b", "1.0.0", "\"requires\":[{\"id\":\"c\"}]"},
                                                {"c", "1.0.0", "\"requires\":[{\"id\":\"a\"}]"}};
   static const CTestPackage       broken[]  = {{"a", "1.0.0", "\"requires\":[{\"id\":\"b\"},{\"id\":\"gone\"}]"},
@@ -501,7 +499,7 @@ static void c_test_forced_order(const NexusPath *root, NexusDataArena *arena) {
   C_TEST_PLAN_OVERRIDDEN("forced_needed", needed, both, a_after, C_TEST_WAIVED("b@1.0.0 a@1.0.0", "b", "a, b, a"));
   C_TEST_PLAN_OVERRIDDEN("forced_mutual", mutual, both, a_after, C_TEST_WAIVED("b@1.0.0 a@1.0.0", "b", "a, b, a"));
   C_TEST_PLAN_OVERRIDDEN("forced_other", mutual, both, b_after, C_TEST_WAIVED("a@1.0.0 b@1.0.0", "a", "b, a, b"));
-  C_TEST_PLAN_OVERRIDDEN("forced_long", long_, three, a_c, C_TEST_WAIVED("c@1.0.0 b@1.0.0 a@1.0.0", "c", "a, c, a"));
+  C_TEST_PLAN_OVERRIDDEN("forced_long", chained, three, a_c, C_TEST_WAIVED("c@1.0.0 b@1.0.0 a@1.0.0", "c", "a, c, a"));
   C_TEST_PLAN_OVERRIDDEN("forced_broken", broken, three, a_after,
                          "\nPackage a requires gone, which is missing."
                          "\nPackage b was left out because a was left out."
@@ -606,18 +604,18 @@ static void c_test_silenced(const NexusPath *root, NexusDataArena *arena) {
   uint32                      at;
 
   for (i = 0U; i < C_TEST_COUNT(cases); i++) {
-    const CTestSilence     *test = &cases[i];
-    const ConcordiaPlan    *plan;
-    const ConcordiaIssue   *issue;
-    ConcordiaCatalog       *catalog = concordia_catalog_create(arena);
-    ConcordiaProfile        profile;
-    ConcordiaProfile        restarted;
-    ConcordiaOverride       override;
-    NexusPath               directory = c_test_path(root, test->name);
-    NexusPath               saved;
-    const char             *described;
-    boolean                 found = FALSE;
-    boolean                 is_silenceable;
+    const CTestSilence   *test = &cases[i];
+    const ConcordiaPlan  *plan;
+    const ConcordiaIssue *issue;
+    ConcordiaCatalog     *catalog = concordia_catalog_create(arena);
+    ConcordiaProfile      profile;
+    ConcordiaProfile      restarted;
+    ConcordiaOverride     override;
+    NexusPath             directory = c_test_path(root, test->name);
+    NexusPath             saved;
+    const char           *described;
+    boolean               found = FALSE;
+    boolean               is_silenceable;
 
     c_test_succeed(nexus_filesystem_directory_create(&directory));
     nexus_memory_bytes_clear(&profile, NEXUS_SIZEOF(profile));
@@ -1004,9 +1002,8 @@ static boolean c_test_issue_stands(const ConcordiaPlan *plan, const ConcordiaIss
 
 /*
 Summary: random sets with cycles, ranges, clashes and exclusive names: whatever
-  override an issue gives, adding it silences that issue, and after overriding
-  everything the plan still orders each package after what it requires unless a
-  forced order says otherwise.
+  override an issue gives, adding it silences that issue, and adding them one
+  after another comes to an end.
 */
 static void c_test_random_overrides(const NexusPath *root, NexusDataArena *arena) {
   static const char *const    names[C_TEST_SET_SIZE] = {"a", "b", "c", "d", "e", "f", "g"};
@@ -1017,10 +1014,11 @@ static void c_test_random_overrides(const NexusPath *root, NexusDataArena *arena
   NexusPath                   directory;
   char                        name[32];
   CTestPackage                package;
-  uint32                      silenced = 0U;
-  uint32                      set;
-  uint32                      turn;
-  uint32                      i;
+
+  uint32 silenced = 0U;
+  uint32 set;
+  uint32 turn;
+  uint32 i;
 
   nexus_random_generator_initialize_pcg32(&generator, C_TEST_SEED, 3U);
 

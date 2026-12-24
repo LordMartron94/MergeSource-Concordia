@@ -307,7 +307,7 @@ NexusError *concordia_profile_write(const NexusPath *path, const ConcordiaProfil
   for (i = 0U; i < profile->override_count; i++) {
     const ConcordiaOverride *override = &profile->overrides[i];
 
-    NEXUS_PROGRAM_PRECONDITION((uint32)override->kind < C_PROFILE_KIND_COUNT && override->subject != NULL &&
+    NEXUS_PROGRAM_PRECONDITION((uint32) override->kind < C_PROFILE_KIND_COUNT && override->subject != NULL &&
                                    (override->other != NULL || !c_profile_other_is_needed(override->kind)),
                                "concordia_profile_write: an override is incomplete");
 
