@@ -402,6 +402,31 @@ static void c_test_name_taken(const NexusPath *root, NexusDataArena *arena) {
   C_TEST_PLAN("own_name", itself, only_a, "\nPackage a is incompatible with a: a is both a package and a provided name.");
 }
 
+/*
+Summary: an ignored version range is reported as overridden where it did not
+  hold, and the requirement or use is then met by the version there is.
+*/
+static void c_test_ignored_version(const NexusPath *root, NexusDataArena *arena) {
+  static const CTestPackage       required[] = {{"a", "1.0.0", "\"requires\":[{\"id\":\"b\",\"version\":\"^2.0.0\"}]"}, {"b", "1.0.0", ""}};
+  static const CTestPackage       used[]     = {{"a", "1.0.0", "\"uses\":[{\"id\":\"b\",\"version\":\"^2.0.0\"}]"}, {"b", "1.0.0", ""}};
+  static const CTestPackage       named[]    = {{"a", "1.0.0", "\"requires\":[{\"id\":\"ui\",\"version\":\"*\"}]"},
+                                                {"z", "1.0.0", "\"provides\":[{\"name\":\"ui\"}]"}};
+  static const ConcordiaReference both[]     = {{"a", NULL}, {"b", NULL}};
+  static const ConcordiaReference a_z[]      = {{"a", NULL}, {"z", NULL}};
+  static const ConcordiaOverride  ignored[]  = {{COK_IGNORE_VERSION, "a", "b"}};
+  static const ConcordiaOverride  name[]     = {{COK_IGNORE_VERSION, "a", "ui"}};
+  static const ConcordiaOverride  other[]    = {{COK_IGNORE_VERSION, "a", "c"}, {COK_IGNORE_VERSION, "b", "b"}};
+
+  C_TEST_PLAN_OVERRIDDEN("ignored_required", required, both, ignored,
+                         "b@1.0.0 a@1.0.0\nPackage a requires another version of b, which the profile overrides: ^2.0.0.");
+  C_TEST_PLAN_OVERRIDDEN("ignored_used", used, both, ignored,
+                         "b@1.0.0 a@1.0.0\nPackage a uses b at a version it does not accept, which the profile overrides: ^2.0.0.");
+  C_TEST_PLAN_OVERRIDDEN("ignored_name", named, a_z, name,
+                         "z@1.0.0 a@1.0.0"
+                         "\nPackage a requires another version of ui, which the profile overrides: a provided name takes no version range.");
+  C_TEST_PLAN_OVERRIDDEN("ignored_other", required, both, other, "b@1.0.0\nPackage a requires another version of b: ^2.0.0.");
+}
+
 typedef struct CTestRange {
   const char *range;
   const char *version;
@@ -743,6 +768,7 @@ int main(void) {
   c_test_incompatible(&root, &arena);
   c_test_resolved(&root, &arena);
   c_test_exclusive(&root, &arena);
+  c_test_ignored_version(&root, &arena);
   c_test_name_taken(&root, &arena);
   c_test_ranges(&root, &arena);
   c_test_random_sets(&root, &arena);

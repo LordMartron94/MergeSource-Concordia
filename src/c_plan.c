@@ -261,6 +261,41 @@ static boolean c_plan_reference_check(const CPlan *plan, const NexusJson *entry,
   return is_in_range;
 }
 
+/* Summary: TRUE when the profile has an override of kind on subject, and on other when that is not NULL. */
+static boolean c_plan_override_check(const CPlan *plan, ConcordiaOverrideKind kind, const char *subject, const char *other) {
+  uint32 i;
+
+  for (i = 0U; i < plan->profile->override_count; i++) {
+    const ConcordiaOverride *override = &plan->profile->overrides[i];
+
+    if (override->kind == kind && nexus_strings_string_equals(override->subject, subject) &&
+        (other == NULL || (override->other != NULL && nexus_strings_string_equals(override->other, other)))) {
+      return TRUE;
+    }
+  }
+
+  return FALSE;
+}
+
+/*
+Summary: reports a version range that does not hold. TRUE when the profile
+  ignores it, so that the requirement or use is met by the version there is.
+*/
+static boolean c_plan_version_report(CPlan *plan, boolean is_use, const char *package, const char *named, const char *detail) {
+  ConcordiaIssue issue;
+
+  nexus_memory_bytes_clear(&issue, NEXUS_SIZEOF(issue));
+  issue.kind          = CIK_WRONG_VERSION;
+  issue.is_warning    = is_use;
+  issue.is_overridden = c_plan_override_check(plan, COK_IGNORE_VERSION, package, named);
+  issue.package       = package;
+  issue.other         = named;
+  issue.detail        = detail;
+  c_plan_issue_add(plan, &issue);
+
+  return issue.is_overridden;
+}
+
 /* Summary: the edges of one node, and what is wrong with what it requires and uses. FALSE when it cannot load. */
 static boolean c_plan_node_link(CPlan *plan, uint32 number) {
   const CPlanNode *node         = &plan->nodes[number];
@@ -289,18 +324,17 @@ static boolean c_plan_node_link(CPlan *plan, uint32 number) {
 
     if (c_plan_reference_check(plan, entries->items[i], &target, &range)) {
       c_plan_edge_add(plan, target, number, OEK_REQUIRES, 0U);
-      continue;
-    }
-
-    if (target < plan->node_count) {
-      c_plan_issue_report(plan, CIK_WRONG_VERSION, FALSE, node->package->identifier, named, range);
-      is_available = FALSE;
+    } else if (target < plan->node_count) {
+      if (c_plan_version_report(plan, FALSE, node->package->identifier, named, range)) {
+        c_plan_edge_add(plan, target, number, OEK_REQUIRES, 0U);
+      } else {
+        is_available = FALSE;
+      }
     } else if (c_plan_provider_find(plan, named, 0U) == plan->node_count) {
       detail = c_plan_missing_describe(plan, named, range);
       c_plan_issue_report(plan, CIK_MISSING_REQUIREMENT, FALSE, node->package->identifier, named, detail);
       is_available = FALSE;
-    } else if (range != NULL) {
-      c_plan_issue_report(plan, CIK_WRONG_VERSION, FALSE, node->package->identifier, named, C_PLAN_NAME_VERSION);
+    } else if (range != NULL && !c_plan_version_report(plan, FALSE, node->package->identifier, named, C_PLAN_NAME_VERSION)) {
       is_available = FALSE;
     } else {
       CPlanNeed need;
@@ -320,12 +354,12 @@ static boolean c_plan_node_link(CPlan *plan, uint32 number) {
     if (c_plan_reference_check(plan, entries->items[i], &target, &range)) {
       c_plan_edge_add(plan, target, number, OEK_PREFERS, C_PLAN_PRIORITY_USES);
     } else if (target < plan->node_count) {
-      c_plan_issue_report(plan, CIK_WRONG_VERSION, TRUE, node->package->identifier, named, range);
+      if (c_plan_version_report(plan, TRUE, node->package->identifier, named, range)) {
+        c_plan_edge_add(plan, target, number, OEK_PREFERS, C_PLAN_PRIORITY_USES);
+      }
     } else if (c_plan_provider_find(plan, named, 0U) < plan->node_count) {
-      if (range == NULL) {
+      if (range == NULL || c_plan_version_report(plan, TRUE, node->package->identifier, named, C_PLAN_NAME_VERSION)) {
         c_plan_providers_follow(plan, named, number);
-      } else {
-        c_plan_issue_report(plan, CIK_WRONG_VERSION, TRUE, node->package->identifier, named, C_PLAN_NAME_VERSION);
       }
     }
   }
@@ -504,22 +538,6 @@ static boolean c_plan_record_check(const CPlan *plan, const CPlanRecord *record,
   *out_earliest = earliest;
 
   return latest != earliest;
-}
-
-/* Summary: TRUE when the profile has an override of kind on subject, and on other when that is not NULL. */
-static boolean c_plan_override_check(const CPlan *plan, ConcordiaOverrideKind kind, const char *subject, const char *other) {
-  uint32 i;
-
-  for (i = 0U; i < plan->profile->override_count; i++) {
-    const ConcordiaOverride *override = &plan->profile->overrides[i];
-
-    if (override->kind == kind && nexus_strings_string_equals(override->subject, subject) &&
-        (other == NULL || (override->other != NULL && nexus_strings_string_equals(override->other, other)))) {
-      return TRUE;
-    }
-  }
-
-  return FALSE;
 }
 
 /*

@@ -9,6 +9,7 @@
 #define C_ISSUE_MISSING         "requires %s, which is missing"
 #define C_ISSUE_ABSENT          "is enabled and missing"
 #define C_ISSUE_USES_VERSION    "uses %s at a version it does not accept, so it loads without it"
+#define C_ISSUE_USES_IGNORED    "uses %s at a version it does not accept"
 #define C_ISSUE_VERSION         "requires another version of %s"
 #define C_ISSUE_CYCLE           "is part of a dependency cycle"
 #define C_ISSUE_INCOMPATIBLE    "is incompatible with %s"
@@ -68,7 +69,14 @@ const char *concordia_issue_format(NexusDataArena *arena, const ConcordiaIssue *
 
     break;
   case CIK_WRONG_VERSION:
-    c_issue_append_check(nexus_strings_string_builder_append_formatted(&builder, issue->is_warning ? C_ISSUE_USES_VERSION : C_ISSUE_VERSION, other));
+    sentence = C_ISSUE_VERSION;
+
+    /* Only a use is a warning, and an overridden one does not load without the package. */
+    if (issue->is_warning) {
+      sentence = issue->is_overridden ? C_ISSUE_USES_IGNORED : C_ISSUE_USES_VERSION;
+    }
+
+    c_issue_append_check(nexus_strings_string_builder_append_formatted(&builder, sentence, other));
     break;
   case CIK_CYCLE:
     c_issue_append_check(nexus_strings_string_builder_append(&builder, C_ISSUE_CYCLE));
