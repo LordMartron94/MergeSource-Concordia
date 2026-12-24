@@ -464,6 +464,18 @@ NexusError *concordia_session_start(const ConcordiaCatalog *catalog, const Conco
   return NEXUS_PROGRAM_ERROR_SUCCESS();
 }
 
+boolean c_session_package_is_left_out(const ConcordiaSession *session, const char *identifier) {
+  uint32 i;
+
+  for (i = 0U; i < session->entry_count; i++) {
+    if (nexus_strings_string_equals(session->entries[i].package->identifier, identifier)) {
+      return session->entries[i].cause != NULL;
+    }
+  }
+
+  return FALSE;
+}
+
 ConcordiaIssues concordia_session_issues_get(const ConcordiaSession *session) {
   ConcordiaIssues issues;
 

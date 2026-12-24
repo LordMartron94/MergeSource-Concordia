@@ -50,6 +50,11 @@ if(BUILD_TESTING)
     add_test(NAME concordia_plan_tests COMMAND concordia_plan_tests)
     set_tests_properties(concordia_plan_tests PROPERTIES TIMEOUT 120)
 
+    add_executable(concordia_data_tests tests/c_data_tests.c)
+    target_link_libraries(concordia_data_tests PRIVATE ${concordia_project_options} Concordia::Concordia)
+    add_test(NAME concordia_data_tests COMMAND concordia_data_tests)
+    set_tests_properties(concordia_data_tests PROPERTIES TIMEOUT 120)
+
     add_executable(concordia_session_tests tests/c_session_tests.c)
     target_link_libraries(concordia_session_tests PRIVATE ${concordia_project_options} Concordia::Concordia Echo::Echo)
     # The plugins the session tests start: one source, built once for each name.

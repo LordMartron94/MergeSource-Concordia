@@ -10,8 +10,8 @@ So far it seals packages, verifies them into a catalog, loads the user's local
 packages and the application's in-memory ones, reads them again on request,
 plans the load order of the enabled ones, with provided names and
 incompatibilities, starts their plugins through Proteus, words each issue as a
-sentence and saves the user's profile with its overrides. Proposals and patched
-data are declared in `concordia.h` and not built yet.
+sentence, saves the user's profile with its overrides and computes patched data
+with its history. Proposals are declared in `concordia.h` and not built yet.
 
 Linux only, with GCC or Clang.
 
@@ -109,6 +109,24 @@ it on the next run. A package with a binary is sealed with `concordia_seal`,
 which records what the binary declares; the binary must record the package's
 identifier and version. `concordia.h` describes the package format and every
 function.
+
+## Patched data
+
+The planned packages' patch files add and remove records and set, add to,
+multiply and remove their fields, in the order of the plan. Every step on a
+field is kept, so a tool can show how a value came about:
+
+```c
+ConcordiaData       *data   = concordia_data_compute(&arena, catalog, plan, session);
+const NexusJson     *damage = concordia_data_field_get(data, "weapon", "base.iron-sword", "damage");
+const ConcordiaStep *steps  = concordia_data_history_get(data, "weapon", "base.iron-sword", "damage", &count);
+NexusError          *error  = concordia_patch_append(&patch_file, COP_MULTIPLY, "weapon", "base.iron-sword", "damage", two);
+```
+
+The session may be NULL. A patch that does not apply is skipped and listed in
+`concordia_data_issues_get`, as is a field that two packages set.
+`concordia_patch_append` records a change in a local package, which applies once
+the package is reloaded.
 
 ## Dependencies and build
 
