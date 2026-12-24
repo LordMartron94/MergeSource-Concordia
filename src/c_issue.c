@@ -7,6 +7,7 @@
 #define C_ISSUE_UNTRUSTED       "is not trusted"
 #define C_ISSUE_DUPLICATE       "was not added a second time"
 #define C_ISSUE_MISSING         "requires %s, which is missing"
+#define C_ISSUE_ABSENT          "is enabled and missing"
 #define C_ISSUE_USES_VERSION    "uses %s at a version it does not accept, so it loads without it"
 #define C_ISSUE_VERSION         "requires another version of %s"
 #define C_ISSUE_CYCLE           "is part of a dependency cycle"
@@ -58,7 +59,13 @@ const char *concordia_issue_format(NexusDataArena *arena, const ConcordiaIssue *
     c_issue_append_check(nexus_strings_string_builder_append(&builder, C_ISSUE_DUPLICATE));
     break;
   case CIK_MISSING_REQUIREMENT:
-    c_issue_append_check(nexus_strings_string_builder_append_formatted(&builder, C_ISSUE_MISSING, other));
+    /* With no other package, the missing one is what the profile enables. */
+    if (issue->other == NULL) {
+      c_issue_append_check(nexus_strings_string_builder_append(&builder, C_ISSUE_ABSENT));
+    } else {
+      c_issue_append_check(nexus_strings_string_builder_append_formatted(&builder, C_ISSUE_MISSING, other));
+    }
+
     break;
   case CIK_WRONG_VERSION:
     c_issue_append_check(nexus_strings_string_builder_append_formatted(&builder, issue->is_warning ? C_ISSUE_USES_VERSION : C_ISSUE_VERSION, other));

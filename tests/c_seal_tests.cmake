@@ -1,5 +1,5 @@
-# Seals a directory with concordia_seal, lists it, changes one byte and lists it
-# again. Expects SEAL, LIST and WORK_DIRECTORY.
+# Seals a directory with concordia_seal, lists and plans it, changes one byte
+# and lists it again. Expects SEAL, LIST, PLAN and WORK_DIRECTORY.
 set(seed "${WORK_DIRECTORY}/author.seed")
 set(packages "${WORK_DIRECTORY}/packages")
 
@@ -30,6 +30,21 @@ string(STRIP "${c_output}" public_key)
 
 c_run(0 "Sealed " "${SEAL}" "${packages}/base" "${seed}")
 c_run(0 "^base 1.2.3\n$" "${LIST}" "${packages}" "${public_key}" base)
+
+set(planned "${WORK_DIRECTORY}/planned")
+file(WRITE "${planned}/base/concordia.json"
+    "{\"concordia\": 1, \"id\": \"demo.base\", \"name\": \"Base\", \"version\": \"1.2.3\"}\n")
+file(WRITE "${planned}/app/concordia.json"
+    "{\"concordia\": 1, \"id\": \"demo.app\", \"name\": \"App\", \"version\": \"1.0.0\", \"requires\": [{\"id\": \"demo.base\"}]}\n")
+file(WRITE "${planned}/lost/concordia.json"
+    "{\"concordia\": 1, \"id\": \"demo.lost\", \"name\": \"Lost\", \"version\": \"1.0.0\", \"requires\": [{\"id\": \"demo.gone\"}]}\n")
+
+foreach(name base app lost)
+    c_run(0 "Sealed " "${SEAL}" "${planned}/${name}" "${seed}")
+endforeach()
+
+c_run(0 "^demo.base 1.2.3\ndemo.app 1.0.0\nPackage demo.lost requires demo.gone, which is missing.\n$"
+    "${PLAN}" "${planned}" "${public_key}" "demo.*" demo.app demo.base demo.lost)
 
 file(WRITE "${packages}/base/data.txt" "datA")
 c_run(0 "^Package base was rejected: \"data.txt\" differs from its hash.\n$" "${LIST}" "${packages}" "${public_key}" base)

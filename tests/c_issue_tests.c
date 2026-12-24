@@ -20,6 +20,8 @@ static const CTestSentence c_test_sentences[] = {
     {{CIK_DUPLICATE, FALSE, FALSE, "a", NULL, NULL, 0U, NULL, NULL, "version 1.0.0 is there twice", NULL},
      "Package a was not added a second time: version 1.0.0 is there twice."},
     {{CIK_MISSING_REQUIREMENT, FALSE, FALSE, "a", "b", NULL, 0U, NULL, NULL, "^1.0.0", NULL}, "Package a requires b, which is missing: ^1.0.0."},
+    {{CIK_MISSING_REQUIREMENT, FALSE, FALSE, "a", NULL, NULL, 0U, NULL, NULL, "it is not installed", NULL},
+     "Package a is enabled and missing: it is not installed."},
     {{CIK_WRONG_VERSION, FALSE, FALSE, "a", "b", NULL, 0U, NULL, NULL, "^1.0.0", NULL}, "Package a requires another version of b: ^1.0.0."},
     {{CIK_WRONG_VERSION, TRUE, FALSE, "a", "b", NULL, 0U, NULL, NULL, "^1.0.0", NULL},
      "Package a uses b at a version it does not accept, so it loads without it: ^1.0.0."},

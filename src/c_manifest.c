@@ -26,6 +26,7 @@ typedef enum CMemberKind {
   CMK_STRING,     /* not empty */
   CMK_IDENTIFIER, /* a string no longer than a plugin identifier */
   CMK_VERSION,
+  CMK_RANGE, /* a version range */
   CMK_BOOLEAN,
   CMK_SEVERITY,
   CMK_STRINGS, /* an array of strings */
@@ -44,7 +45,7 @@ struct CMember {
 };
 
 static const CMember c_reference_members[] = {
-    {C_MEMBER_ID, CMK_IDENTIFIER, TRUE, NULL}, {"version", CMK_STRING, FALSE, NULL}, {NULL, CMK_STRING, FALSE, NULL}};
+    {C_MEMBER_ID, CMK_IDENTIFIER, TRUE, NULL}, {C_MEMBER_VERSION, CMK_RANGE, FALSE, NULL}, {NULL, CMK_STRING, FALSE, NULL}};
 
 static const CMember c_provision_members[] = {
     {"name", CMK_IDENTIFIER, TRUE, NULL}, {"exclusive", CMK_BOOLEAN, FALSE, NULL}, {NULL, CMK_STRING, FALSE, NULL}};
@@ -60,10 +61,10 @@ static const CMember c_manifest_members[] = {{"concordia", CMK_FORMAT, TRUE, NUL
                                              {C_MEMBER_NAME, CMK_STRING, TRUE, NULL},
                                              {C_MEMBER_VERSION, CMK_VERSION, TRUE, NULL},
                                              {C_MEMBER_BINARY, CMK_STRING, FALSE, NULL},
-                                             {"requires", CMK_OBJECTS, FALSE, c_reference_members},
-                                             {"uses", CMK_OBJECTS, FALSE, c_reference_members},
-                                             {"after", CMK_STRINGS, FALSE, NULL},
-                                             {"before", CMK_STRINGS, FALSE, NULL},
+                                             {C_MEMBER_REQUIRES, CMK_OBJECTS, FALSE, c_reference_members},
+                                             {C_MEMBER_USES, CMK_OBJECTS, FALSE, c_reference_members},
+                                             {C_MEMBER_AFTER, CMK_STRINGS, FALSE, NULL},
+                                             {C_MEMBER_BEFORE, CMK_STRINGS, FALSE, NULL},
                                              {"provides", CMK_OBJECTS, FALSE, c_provision_members},
                                              {"incompatibilities", CMK_OBJECTS, FALSE, c_incompatibility_members},
                                              {"resolves", CMK_OBJECTS, FALSE, c_reference_members},
@@ -110,6 +111,7 @@ static const char *c_manifest_value_check(NexusDataArena *arena, const NexusJson
   byte                 digest[NEXUS_HASH_SHA256_SIZE];
   const char          *fault;
   boolean              is_valid = FALSE;
+  boolean              holds;
   uint32               i;
 
   switch (member->kind) {
@@ -127,6 +129,9 @@ static const char *c_manifest_value_check(NexusDataArena *arena, const NexusJson
     break;
   case CMK_VERSION:
     is_valid = value->kind == NJK_STRING && c_version_parse(value->text, &version);
+    break;
+  case CMK_RANGE:
+    is_valid = value->kind == NJK_STRING && c_version_range_parse(value->text, 0U, &holds);
     break;
   case CMK_BOOLEAN:
     is_valid = value->kind == NJK_BOOLEAN;

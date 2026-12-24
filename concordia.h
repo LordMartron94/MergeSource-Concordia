@@ -10,8 +10,10 @@ Description:
   are read-only. Nothing is thread-safe: serialize all use of one catalog and
   what is made from it.
   Built so far: sealing content-only packages, the catalog of package
-  directories and its issues, and concordia_issue_format. The other
-  declarations have no definition yet, so calling one fails to link.
+  directories and its issues, concordia_issue_format, the profile edits and
+  concordia_plan_compute. The other declarations have no definition yet, so
+  calling one fails to link. A plan does not read "provides",
+  "incompatibilities", "resolves" or the profile's overrides yet.
 Layer: above Nexus, Proteus and Ordo.
 Errors:
   "asserts" in this file means a Nexus precondition: it halts a developer build
@@ -58,7 +60,10 @@ optional; an unknown member rejects the file. "id" has at most 127 bytes.
 "version" is three numbers, each at most 65535. "severity" is "breaks" or
 "warns", and an incompatibility needs all five of its members. "binary" is
 absent from a content-only package. "uses" orders a package after another if
-it is present. "declares" lists the hook points a plugin owns.
+it is present. A "version" in "requires", "uses", "resolves" and "parties" is a
+version range, and left out it accepts any: "*"; "^x.y.z", at least that version
+with the same major; or comparisons =, >, >=, < and <= separated by spaces, all
+of which must hold, as in ">=1.0.0 <2.0.0". "declares" lists the hook points a plugin owns.
 "interfaces" and "files" are written by concordia_package_seal, never by hand.
 "binary" and every entry of "patches" are among "files". A path in "files" uses
 "/" and has no empty, "." or ".." part.
@@ -246,7 +251,8 @@ Description:
   package is the package's identifier, or its directory when its manifest gives
   none. other is the second package or the name concerned: the requirement, the
   provided name, or the earlier of two packages that set a field or replace a
-  hook point, of which package is the later.
+  hook point, of which package is the later. A CIK_MISSING_REQUIREMENT with no
+  other means that package is enabled and not installed.
 */
 typedef struct ConcordiaIssue {
   ConcordiaIssueKind kind;
@@ -321,10 +327,23 @@ extern NEXUS_NODISCARD NexusError *concordia_profile_read(NexusDataArena *arena,
                                                           boolean *out_found);
 extern NEXUS_NODISCARD NexusError *concordia_profile_write(const NexusPath *path, const ConcordiaProfile *profile);
 
-/* Edits that copy the arrays into the arena. Enabling an enabled identifier changes its version; adding an override twice is once. */
+/*
+The four edits copy the arrays and what they are given into the arena and never
+write into an array the profile had, so a copy of the profile made before an
+edit stays as it was. A NULL arena, profile, identifier, override or
+override->subject asserts.
+*/
+/*
+Summary: concordia_profile_enable enables identifier at version, or at the
+  newest installed when version is NULL. Enabling an enabled identifier changes
+  its version.
+*/
 extern void concordia_profile_enable(NexusDataArena *arena, ConcordiaProfile *profile, const char *identifier, const char *version);
+/* Summary: disables identifier; nothing happens when it is not enabled. */
 extern void concordia_profile_disable(NexusDataArena *arena, ConcordiaProfile *profile, const char *identifier);
+/* Summary: adds an override; one equal in kind, subject and other is there once. */
 extern void concordia_profile_override_add(NexusDataArena *arena, ConcordiaProfile *profile, const ConcordiaOverride *override);
+/* Summary: removes the override equal in kind, subject and other, if there is one. */
 extern void concordia_profile_override_remove(NexusDataArena *arena, ConcordiaProfile *profile, const ConcordiaOverride *override);
 /* The override that would silence this issue; FALSE when none can. */
 extern boolean concordia_issue_override_get(const ConcordiaIssue *issue, ConcordiaOverride *out_override);
@@ -341,6 +360,24 @@ typedef struct ConcordiaPlan {
   ConcordiaIssues issues; /* the catalog's issues included */
 } ConcordiaPlan;
 
+/*
+Summary: concordia_plan_compute orders the enabled packages that can load and
+  says why each other one cannot.
+Description:
+  Each package comes after what it "requires". "uses", "after" and "before" are
+  honoured unless that closes a cycle, "uses" first; a preference that is
+  dropped is no issue. Of packages that could load next, the one first by the
+  bytes of its identifier does, so the same catalog contents and profile give
+  the same plan in any order of adding. Only enabled packages load: a
+  requirement that is installed but not enabled is missing. Of two references to
+  one identifier in the profile the first holds.
+Returns: the plan. Its issues are the catalog's, then what is missing or at a
+  wrong version, then cycles and what was left out because of another; those
+  give the package whose own problem is the root in cause.
+Ownership: the plan lives in arena; strings in it are also the catalog's, which
+  must outlive it.
+Errors: a NULL argument asserts.
+*/
 extern const ConcordiaPlan *concordia_plan_compute(NexusDataArena *arena, const ConcordiaCatalog *catalog, const ConcordiaProfile *profile);
 
 /* ---------------------------------------------------------------------------- */
