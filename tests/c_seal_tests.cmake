@@ -1,5 +1,5 @@
 # Seals a directory with concordia_seal, lists and plans it, changes one byte
-# and lists it again. Expects SEAL, LIST, PLAN and WORK_DIRECTORY.
+# and lists it again. Also seals a package with a binary. Expects SEAL, LIST, PLAN, PLUGIN and WORK_DIRECTORY.
 set(seed "${WORK_DIRECTORY}/author.seed")
 set(packages "${WORK_DIRECTORY}/packages")
 
@@ -30,6 +30,19 @@ string(STRIP "${c_output}" public_key)
 
 c_run(0 "Sealed " "${SEAL}" "${packages}/base" "${seed}")
 c_run(0 "^base 1.2.3\n$" "${LIST}" "${packages}" "${public_key}" base)
+
+set(plugins "${WORK_DIRECTORY}/plugins")
+file(WRITE "${plugins}/base/concordia.json"
+    "{\"concordia\": 1, \"id\": \"base\", \"name\": \"Base\", \"version\": \"1.0.0\", \"binary\": \"plugin.so\"}\n")
+configure_file("${PLUGIN}" "${plugins}/base/plugin.so" COPYONLY)
+c_run(0 "Sealed " "${SEAL}" "${plugins}/base" "${seed}")
+file(READ "${plugins}/base/concordia.json" manifest)
+
+if(NOT manifest MATCHES "\"interfaces\".*\"test.greeting\"")
+    message(FATAL_ERROR "sealing recorded no interfaces:\n${manifest}")
+endif()
+
+c_run(0 "^base 1.0.0\n$" "${LIST}" "${plugins}" "${public_key}" base)
 
 set(planned "${WORK_DIRECTORY}/planned")
 file(WRITE "${planned}/base/concordia.json"

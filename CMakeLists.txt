@@ -20,7 +20,7 @@ option(CONCORDIA_BUILD_TOOLS "Build Concordia utilities" ON)
 
 if(CONCORDIA_BUILD_TOOLS AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_executable(concordia_seal tools/c_seal.c)
-    target_link_libraries(concordia_seal PRIVATE ${concordia_project_options} Concordia::Concordia)
+    target_link_libraries(concordia_seal PRIVATE ${concordia_project_options} Concordia::Concordia Echo::Echo)
     install(TARGETS concordia_seal RUNTIME DESTINATION bin)
 endif()
 
@@ -45,6 +45,33 @@ if(BUILD_TESTING)
     add_test(NAME concordia_plan_tests COMMAND concordia_plan_tests)
     set_tests_properties(concordia_plan_tests PROPERTIES TIMEOUT 120)
 
+    add_executable(concordia_session_tests tests/c_session_tests.c)
+    target_link_libraries(concordia_session_tests PRIVATE ${concordia_project_options} Concordia::Concordia Echo::Echo)
+    # The plugins the session tests start: one source, built once for each name.
+    function(concordia_add_test_plugin name build)
+        add_library(concordia_test_${name} SHARED tests/c_session_plugin.c)
+        target_link_libraries(concordia_test_${name} PRIVATE ${concordia_project_options} Proteus::PluginAPI)
+        set_target_properties(concordia_test_${name} PROPERTIES C_VISIBILITY_PRESET hidden)
+        target_compile_definitions(concordia_test_${name} PRIVATE
+            C_PLUGIN_IDENTIFIER="${name}" C_PLUGIN_BUILD=${build} ${ARGN})
+        add_dependencies(concordia_session_tests concordia_test_${name})
+        string(TOUPPER "${name}" upper)
+        target_compile_definitions(concordia_session_tests PRIVATE
+            C_TEST_PLUGIN_${upper}="$<TARGET_FILE:concordia_test_${name}>")
+    endfunction()
+
+    concordia_add_test_plugin(base 1 C_PLUGIN_GREETS)
+    concordia_add_test_plugin(other 2 C_PLUGIN_GREETS)
+    concordia_add_test_plugin(app 0 C_PLUGIN_ASKS)
+    concordia_add_test_plugin(failing 3 C_PLUGIN_GREETS C_PLUGIN_FAILS)
+    concordia_add_test_plugin(crashing 4 C_PLUGIN_GREETS C_PLUGIN_CRASHES)
+
+    # The plugins' constructors call into the test program.
+    set_target_properties(concordia_session_tests PROPERTIES ENABLE_EXPORTS ON)
+
+    add_test(NAME concordia_session_tests COMMAND concordia_session_tests)
+    set_tests_properties(concordia_session_tests PROPERTIES TIMEOUT 120)
+
     if(TARGET concordia_seal)
         add_executable(concordia_list_packages_example examples/c_list_packages.c)
         target_link_libraries(concordia_list_packages_example PRIVATE ${concordia_project_options} Concordia::Concordia)
@@ -56,6 +83,7 @@ if(BUILD_TESTING)
             "-DSEAL=$<TARGET_FILE:concordia_seal>"
             "-DLIST=$<TARGET_FILE:concordia_list_packages_example>"
             "-DPLAN=$<TARGET_FILE:concordia_plan_packages_example>"
+            "-DPLUGIN=$<TARGET_FILE:concordia_test_base>"
             "-DWORK_DIRECTORY=${CMAKE_CURRENT_BINARY_DIR}/seal-tests"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/c_seal_tests.cmake")
         set_tests_properties(concordia_seal_tests PROPERTIES TIMEOUT 120)

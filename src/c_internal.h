@@ -32,6 +32,9 @@
 
 #define C_SEVERITY_BREAKS "breaks" /* an incompatibility that leaves a party out */
 
+/* What sealing refuses and a session reports about a binary of another package. */
+#define C_FAULT_IDENTITY "the binary records another identifier or version than the manifest"
+
 /* A patch file as it was verified, so that the bytes used are those. */
 typedef struct CPatch {
   const char *path;
@@ -160,6 +163,17 @@ extern const char *c_manifest_check(NexusDataArena *arena, const NexusJson *mani
 
 /* Summary: NULL when the binary and every patch file the manifest names are among files, else what is wrong. */
 extern const char *c_manifest_references_check(NexusDataArena *arena, const NexusJson *manifest, const char *const *files, uint32 file_count);
+
+/* ---- INTERFACES ---- */
+
+/*
+Summary: writes what an admitted plugin declares, as a manifest's "interfaces"
+  records it: "requires" and "provides", each in the image's order.
+*/
+extern void c_interfaces_write(NexusJsonWriter *writer, PPluginLoader *loader, PPlugin *plugin);
+
+/* Summary: NULL when the admitted plugin records this identifier and version, else C_FAULT_IDENTITY. */
+extern const char *c_interfaces_identity_check(PPluginLoader *loader, PPlugin *plugin, const char *identifier, NexusSemanticVersion version);
 
 /* ---- TRUST ---- */
 

@@ -1,0 +1,490 @@
+#include <nexus.h>
+#include <proteus.h>
+#include <proteus_plugin_api.h>
+
+#include "../concordia.h"
+#include "./c_internal.h"
+
+#define C_SESSION_ROOT            ": "
+#define C_FAULT_QUOTE             "\""
+#define C_FAULT_DIFFERS           "\" differs from its hash"
+#define C_FAULT_INTERFACES_DIFFER "the binary's interfaces differ from the manifest's"
+
+/* One package of the plan. */
+typedef struct CSessionEntry {
+  const ConcordiaPackage *package; /* the catalog's */
+  PPlugin                *plugin;  /* NULL for content alone and for a package that did not start */
+  const char             *cause;   /* NULL for a package that loaded, else whose failure left it out */
+} CSessionEntry;
+
+struct ConcordiaSession {
+  NexusDataArena arena;
+  PPluginLoader *loader;
+
+  CSessionEntry *entries; /* in plan order */
+  uint32         entry_count;
+
+  ConcordiaIssue *issues;
+  uint32          issue_count;
+  uint32          issue_capacity;
+};
+
+/* Summary: TRUE when name is the package's identifier or a name it provides. */
+static boolean c_session_package_is_named(const ConcordiaPackage *package, const char *name) {
+  const NexusJson *provides = nexus_json_member_get(package->manifest, C_MEMBER_PROVIDES);
+  uint32           i;
+
+  if (nexus_strings_string_equals(package->identifier, name)) {
+    return TRUE;
+  }
+
+  for (i = 0U; provides != NULL && i < provides->count; i++) {
+    if (nexus_strings_string_equals(nexus_json_member_text_get(provides->items[i], C_MEMBER_NAME), name)) {
+      return TRUE;
+    }
+  }
+
+  return FALSE;
+}
+
+/* Summary: TRUE when the consumer's manifest requires or uses the provider. */
+static boolean c_session_package_depends(const ConcordiaPackage *consumer, const ConcordiaPackage *provider) {
+  static const char *const members[] = {C_MEMBER_REQUIRES, C_MEMBER_USES};
+
+  const NexusJson *entries;
+  uint32           member;
+  uint32           i;
+
+  for (member = 0U; member < 2U; member++) {
+    entries = nexus_json_member_get(consumer->manifest, members[member]);
+
+    for (i = 0U; entries != NULL && i < entries->count; i++) {
+      if (c_session_package_is_named(provider, nexus_json_member_text_get(entries->items[i], C_MEMBER_ID))) {
+        return TRUE;
+      }
+    }
+  }
+
+  return FALSE;
+}
+
+/* Summary: TRUE when the started plugin exports the interface. */
+static boolean c_session_plugin_provides(ConcordiaSession *session, PPlugin *plugin, const char *interface_identifier) {
+  ProteusPluginInterface declared;
+  uint32                 count = proteus_plugin_loader_plugin_interface_count_get(session->loader, plugin);
+  uint32                 i;
+
+  for (i = 0U; i < count; i++) {
+    declared = proteus_plugin_loader_plugin_interface_get(session->loader, plugin, i);
+
+    if (declared.direction == PROTEUS_INTERFACE_PROVIDES && nexus_strings_string_equals(declared.declaration.identifier, interface_identifier)) {
+      return TRUE;
+    }
+  }
+
+  return FALSE;
+}
+
+/*
+Summary: connects each interface the admitted plugin of entry number requires to
+  the last started package it depends on that exports it. Returns the first
+  refusal, which the caller heeds only if the plugin then misses an interface:
+  one the host offers is refused too.
+*/
+static NexusError *c_session_plugin_connect(ConcordiaSession *session, uint32 number) {
+  const CSessionEntry   *entry   = &session->entries[number];
+  NexusError            *refusal = NEXUS_PROGRAM_ERROR_SUCCESS();
+  NexusError            *error;
+  ProteusPluginInterface declared;
+  uint32                 count = proteus_plugin_loader_plugin_interface_count_get(session->loader, entry->plugin);
+  uint32                 i;
+  uint32                 other;
+
+  for (i = 0U; i < count; i++) {
+    declared = proteus_plugin_loader_plugin_interface_get(session->loader, entry->plugin, i);
+
+    if (declared.direction != PROTEUS_INTERFACE_REQUIRES) {
+      continue;
+    }
+
+    for (other = number; other > 0U; other--) {
+      const CSessionEntry *provider = &session->entries[other - 1U];
+
+      if (provider->plugin == NULL || !c_session_package_depends(entry->package, provider->package) ||
+          !c_session_plugin_provides(session, provider->plugin, declared.declaration.identifier)) {
+        continue;
+      }
+
+      error = proteus_plugin_loader_plugin_connect(session->loader, provider->plugin, entry->plugin, declared.declaration.identifier);
+
+      if (refusal->code == GLOBAL_NEXUS_ERROR_SUCCESS) {
+        refusal = error;
+      }
+
+      break;
+    }
+  }
+
+  return refusal;
+}
+
+static void c_session_issue_add(ConcordiaSession *session, const ConcordiaIssue *issue) {
+  c_list_append(&session->arena, (void **)&session->issues, &session->issue_count, &session->issue_capacity, issue, NEXUS_SIZEOF(*issue));
+}
+
+/* Summary: what an error says, and what its root says when that is another. */
+static const char *c_session_error_describe(NexusDataArena *arena, const NexusError *error) {
+  const NexusError *root;
+
+  for (root = error;; root = root->contained_error) {
+    if (root->contained_error == NULL) {
+      break;
+    }
+  }
+
+  return c_text_join(arena, error->message, root == error ? "" : C_SESSION_ROOT, root == error ? "" : root->message);
+}
+
+/*
+Summary: admits the binary of an entry, trusted on the loader by the manifest's
+  hash for this one admission. What is wrong with it is in out_fault. The file
+  is hashed here too, for a loader that would admit any.
+*/
+static void c_session_plugin_admit(ConcordiaSession *session, CSessionEntry *entry, const char **out_fault) {
+  const ConcordiaPackage *package = entry->package;
+  const char             *name    = nexus_json_member_text_get(package->manifest, C_MEMBER_BINARY);
+
+  NexusPath directory;
+  NexusPath binary;
+
+  NexusDataArena scratch;
+  byte          *bytes = NULL;
+  uint_large     size  = 0U;
+
+  byte        listed[NEXUS_HASH_SHA256_SIZE];
+  byte        digest[NEXUS_HASH_SHA256_SIZE];
+  boolean     was_trusted;
+  NexusError *error;
+
+  *out_fault = NULL;
+
+  if (!nexus_hash_digest_parse(nexus_json_member_text_get(nexus_json_member_get(package->manifest, C_MEMBER_FILES), name), listed,
+                               NEXUS_SIZEOF(listed))) {
+    NEXUS_PROGRAM_PANIC("a verified package has no digest of its binary");
+  }
+
+  directory = nexus_filesystem_path_create(package->directory);
+  binary    = directory;
+  nexus_filesystem_path_join(&binary, name);
+
+  nexus_data_arena_initialize(&scratch);
+  error = c_files_read(&scratch, &directory, name, &bytes, &size);
+
+  if (error->code == GLOBAL_NEXUS_ERROR_SUCCESS) {
+    error = nexus_hash_sha256(bytes, size, digest);
+  }
+
+  nexus_data_arena_release(&scratch);
+
+  if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
+    *out_fault = c_session_error_describe(&session->arena, error);
+
+    return;
+  }
+
+  if (!nexus_memory_bytes_equal(digest, listed, NEXUS_SIZEOF(digest))) {
+    *out_fault = c_text_join(&session->arena, C_FAULT_QUOTE, name, C_FAULT_DIFFERS);
+
+    return;
+  }
+
+  was_trusted = proteus_plugin_loader_trusted_hash_contains(session->loader, listed, package->identifier, package->version);
+
+  if (!was_trusted) {
+    proteus_plugin_loader_trusted_hash_add(session->loader, listed, package->identifier, package->version);
+  }
+
+  error = proteus_plugin_loader_plugin_admit(session->loader, &binary, &entry->plugin);
+
+  if (!was_trusted) {
+    (void)proteus_plugin_loader_trusted_hash_remove(session->loader, listed, package->identifier, package->version);
+  }
+
+  if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
+    *out_fault = c_session_error_describe(&session->arena, error);
+  }
+}
+
+/* Summary: what the admitted plugin declares against what its manifest says, or NULL. */
+static const char *c_session_plugin_check(ConcordiaSession *session, const CSessionEntry *entry) {
+  const ConcordiaPackage *package  = entry->package;
+  const NexusJson        *recorded = nexus_json_member_get(package->manifest, C_MEMBER_INTERFACES);
+  NexusStringBuilder      declared;
+  NexusStringBuilder      listed;
+  NexusJsonWriter         declared_writer;
+  NexusJsonWriter         listed_writer;
+  NexusError             *error;
+  const char             *fault;
+
+  fault = c_interfaces_identity_check(session->loader, entry->plugin, package->identifier, package->version);
+
+  if (fault != NULL) {
+    return fault;
+  }
+
+  if (recorded == NULL) {
+    return C_FAULT_INTERFACES_DIFFER;
+  }
+
+  /* Both are written the same way, so equal records are equal text. */
+  declared        = nexus_strings_string_builder_create_growable(0U);
+  listed          = nexus_strings_string_builder_create_growable(0U);
+  declared_writer = nexus_json_writer_create(&declared);
+  listed_writer   = nexus_json_writer_create(&listed);
+  c_interfaces_write(&declared_writer, session->loader, entry->plugin);
+  nexus_json_writer_value(&listed_writer, recorded);
+  error = nexus_json_writer_finish(&declared_writer);
+
+  if (error->code == GLOBAL_NEXUS_ERROR_SUCCESS) {
+    error = nexus_json_writer_finish(&listed_writer);
+  }
+
+  if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
+    fault = c_session_error_describe(&session->arena, error);
+  } else if (!nexus_strings_string_equals(nexus_strings_string_builder_string_get(&declared), nexus_strings_string_builder_string_get(&listed))) {
+    fault = C_FAULT_INTERFACES_DIFFER;
+  }
+
+  nexus_strings_string_builder_destroy(&declared);
+  nexus_strings_string_builder_destroy(&listed);
+
+  return fault;
+}
+
+/*
+Summary: admits, checks, connects and starts the binary of entry number, naming
+  it in the journal (may be NULL) before it starts. What is wrong with the
+  package is in out_fault; a plugin that did not start stays in the entry, for
+  the caller to destroy. An error is the journal's.
+*/
+static NexusError *c_session_plugin_start(ConcordiaSession *session, uint32 number, const NexusPath *journal, const char **out_fault) {
+  CSessionEntry *entry = &session->entries[number];
+  NexusError    *refusal;
+  NexusError    *error;
+
+  c_session_plugin_admit(session, entry, out_fault);
+
+  if (*out_fault == NULL) {
+    *out_fault = c_session_plugin_check(session, entry);
+  }
+
+  if (*out_fault != NULL) {
+    return NEXUS_PROGRAM_ERROR_SUCCESS();
+  }
+
+  refusal = c_session_plugin_connect(session, number);
+
+  if (journal != NULL) {
+    error = nexus_filesystem_text_write(journal, entry->package->identifier, nexus_strings_string_length_get(entry->package->identifier));
+
+    if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
+      return error;
+    }
+  }
+
+  error = proteus_plugin_loader_plugin_start(session->loader, entry->plugin);
+
+  if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
+    /* A missing interface is better explained by why it was not connected. */
+    if (error->code == GLOBAL_PROTEUS_LIBRARY_MISSING_INTERFACE && refusal->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
+      error = refusal;
+    }
+
+    *out_fault = c_session_error_describe(&session->arena, error);
+  }
+
+  return NEXUS_PROGRAM_ERROR_SUCCESS();
+}
+
+/*
+Summary: TRUE when every requirement of entry number loaded. Otherwise the entry
+  is left out, which becomes an issue naming the requirement and the root.
+*/
+static boolean c_session_requirements_check(ConcordiaSession *session, uint32 number) {
+  CSessionEntry   *entry    = &session->entries[number];
+  const NexusJson *required = nexus_json_member_get(entry->package->manifest, C_MEMBER_REQUIRES);
+  ConcordiaIssue   issue;
+  const char      *name;
+  const char      *cause;
+  boolean          has_loaded;
+  uint32           i;
+  uint32           other;
+
+  for (i = 0U; required != NULL && i < required->count; i++) {
+    name       = nexus_json_member_text_get(required->items[i], C_MEMBER_ID);
+    cause      = NULL;
+    has_loaded = FALSE;
+
+    /* One of several providers of a name is enough. */
+    for (other = 0U; other < number; other++) {
+      if (!c_session_package_is_named(session->entries[other].package, name)) {
+        continue;
+      }
+
+      has_loaded = has_loaded || session->entries[other].cause == NULL;
+      cause      = cause == NULL ? session->entries[other].cause : cause;
+    }
+
+    if (has_loaded) {
+      continue;
+    }
+
+    entry->cause = cause != NULL ? cause : nexus_data_arena_text_copy(&session->arena, name, nexus_strings_string_length_get(name));
+    nexus_memory_bytes_clear(&issue, NEXUS_SIZEOF(issue));
+    issue.kind    = CIK_REQUIREMENT_LEFT_OUT;
+    issue.package = entry->package->identifier;
+    issue.other   = nexus_data_arena_text_copy(&session->arena, name, nexus_strings_string_length_get(name));
+    issue.cause   = entry->cause;
+    c_session_issue_add(session, &issue);
+
+    return FALSE;
+  }
+
+  return TRUE;
+}
+
+/* Summary: an issue for a plugin that did not start, which is released. */
+static NexusError *c_session_entry_fail(ConcordiaSession *session, uint32 number, const char *detail) {
+  CSessionEntry *entry = &session->entries[number];
+  ConcordiaIssue issue;
+  NexusError    *error = NEXUS_PROGRAM_ERROR_SUCCESS();
+
+  nexus_memory_bytes_clear(&issue, NEXUS_SIZEOF(issue));
+  issue.kind    = CIK_LOAD_FAILED;
+  issue.package = entry->package->identifier;
+  issue.detail  = detail;
+  c_session_issue_add(session, &issue);
+  entry->cause = entry->package->identifier;
+
+  if (entry->plugin != NULL) {
+    error = proteus_plugin_loader_plugin_destroy(session->loader, entry->plugin);
+
+    if (error->code == GLOBAL_NEXUS_ERROR_SUCCESS) {
+      entry->plugin = NULL;
+    }
+  }
+
+  return error;
+}
+
+NexusError *concordia_session_start(const ConcordiaCatalog *catalog, const ConcordiaPlan *plan, PPluginLoader *loader, const NexusPath *journal,
+                                    ConcordiaSession **out_session) {
+  ConcordiaSession *session;
+  NexusError       *error = NEXUS_PROGRAM_ERROR_SUCCESS();
+  NexusError       *stop_error;
+  const char       *fault;
+  uint32            i;
+
+  NEXUS_PROGRAM_PRECONDITION(catalog != NULL && plan != NULL && loader != NULL && out_session != NULL, "concordia_session_start: NULL argument");
+
+  *out_session = NULL;
+  session      = (ConcordiaSession *)nexus_memory_allocate(NEXUS_SIZEOF(*session));
+  nexus_memory_bytes_clear(session, NEXUS_SIZEOF(*session));
+  nexus_data_arena_initialize(&session->arena);
+  session->loader      = loader;
+  session->entry_count = plan->count;
+  session->entries     = (CSessionEntry *)nexus_data_arena_allocate(&session->arena, (uint_large)plan->count * NEXUS_SIZEOF(*session->entries));
+
+  for (i = 0U; i < plan->count; i++) {
+    session->entries[i].package = concordia_catalog_package_get(catalog, plan->order[i]);
+  }
+
+  for (i = 0U; i < plan->count; i++) {
+    if (!c_session_requirements_check(session, i) || !session->entries[i].package->has_binary) {
+      continue;
+    }
+
+    error = c_session_plugin_start(session, i, journal, &fault);
+
+    if (error->code == GLOBAL_NEXUS_ERROR_SUCCESS && fault != NULL) {
+      error = c_session_entry_fail(session, i, fault);
+    }
+
+    if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
+      break;
+    }
+  }
+
+  /* Nothing is starting any more, which also settles what an earlier run left. */
+  if (error->code == GLOBAL_NEXUS_ERROR_SUCCESS && journal != NULL) {
+    error = nexus_filesystem_text_write(journal, "", 0U);
+  }
+
+  if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
+    stop_error = concordia_session_stop(session);
+
+    /* A plugin that does not unload is the worse failure, and leaves the caller a session to stop. */
+    if (stop_error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
+      *out_session = session;
+
+      return stop_error;
+    }
+
+    return error;
+  }
+
+  *out_session = session;
+
+  return NEXUS_PROGRAM_ERROR_SUCCESS();
+}
+
+ConcordiaIssues concordia_session_issues_get(const ConcordiaSession *session) {
+  ConcordiaIssues issues;
+
+  NEXUS_PROGRAM_PRECONDITION(session != NULL, "concordia_session_issues_get: NULL session");
+
+  issues.items = session->issues;
+  issues.count = session->issue_count;
+
+  return issues;
+}
+
+PPlugin *concordia_session_plugin_get(const ConcordiaSession *session, const char *identifier) {
+  uint32 i;
+
+  NEXUS_PROGRAM_PRECONDITION(session != NULL && identifier != NULL, "concordia_session_plugin_get: NULL argument");
+
+  for (i = 0U; i < session->entry_count; i++) {
+    if (nexus_strings_string_equals(session->entries[i].package->identifier, identifier)) {
+      return session->entries[i].plugin;
+    }
+  }
+
+  return NULL;
+}
+
+NexusError *concordia_session_stop(ConcordiaSession *session) {
+  NexusError *error;
+  uint32      i;
+
+  NEXUS_PROGRAM_PRECONDITION(session != NULL, "concordia_session_stop: NULL session");
+
+  for (i = session->entry_count; i > 0U; i--) {
+    if (session->entries[i - 1U].plugin == NULL) {
+      continue;
+    }
+
+    error = proteus_plugin_loader_plugin_destroy(session->loader, session->entries[i - 1U].plugin);
+
+    if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
+      return error;
+    }
+
+    session->entries[i - 1U].plugin = NULL;
+  }
+
+  nexus_data_arena_release(&session->arena);
+  nexus_memory_deallocate(session);
+
+  return NEXUS_PROGRAM_ERROR_SUCCESS();
+}

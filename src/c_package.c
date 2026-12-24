@@ -11,7 +11,7 @@
 #define C_FAULT_NOT_FILE    "\" is not a regular file"
 #define C_FAULT_NO_MANIFEST "there is no concordia.json"
 #define C_FAULT_NOT_JSON    "concordia.json is not valid JSON ("
-#define C_FAULT_BINARY      "a package with a binary cannot be sealed yet"
+#define C_FAULT_RUNTIME     "a package with a binary needs a Proteus runtime to be sealed"
 #define C_SEAL_REFUSAL      "'%s': %s"
 #define C_SEAL_NOT_FILE     "'%s': \"%s\" is a link or not a regular file"
 #define C_CLOSE_PARENTHESIS ")"
@@ -260,9 +260,58 @@ NexusError *c_package_verify(NexusDataArena *arena, const NexusPath *directory, 
   return NEXUS_PROGRAM_ERROR_SUCCESS();
 }
 
-/* Summary: writes the manifest with a fresh "files" for the walked files, hashing each. */
-static NexusError *c_package_manifest_write(NexusDataArena *arena, const NexusPath *directory, const CFiles *files, const NexusJson *manifest,
-                                            NexusStringBuilder *builder) {
+/*
+Summary: admits the binary, which runs none of its code, and records what it
+  declares. It is refused when it records another identifier or version.
+*/
+static NexusError *c_package_interfaces_record(ProteusRuntime *proteus, const NexusPath *directory, const NexusJson *manifest,
+                                               NexusJsonWriter *writer) {
+  PPluginLoaderConfiguration configuration;
+  PPluginLoader             *loader;
+  PPlugin                   *plugin;
+  NexusSemanticVersion       version = 0U;
+  NexusPath                  binary  = *directory;
+  NexusError                *error;
+  NexusError                *destroy_error;
+  const char                *fault;
+
+  nexus_filesystem_path_join(&binary, nexus_json_member_text_get(manifest, C_MEMBER_BINARY));
+  (void)c_version_parse(nexus_json_member_text_get(manifest, C_MEMBER_VERSION), &version);
+
+  /* Whoever seals a binary vouches for it; there is nothing to check it against. */
+  nexus_memory_object_clear(configuration);
+  configuration.security_policy.allow_unauthenticated = TRUE;
+  loader                                              = proteus_plugin_loader_create(proteus, configuration);
+  error                                               = proteus_plugin_loader_plugin_admit(loader, &binary, &plugin);
+
+  if (error->code == GLOBAL_NEXUS_ERROR_SUCCESS) {
+    fault = c_interfaces_identity_check(loader, plugin, nexus_json_member_text_get(manifest, C_MEMBER_ID), version);
+
+    if (fault == NULL) {
+      nexus_json_writer_key(writer, C_MEMBER_INTERFACES);
+      c_interfaces_write(writer, loader, plugin);
+    } else {
+      error = NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_NEXUS_JSON_ERROR_REFUSED, C_SEAL_REFUSAL, directory->buffer, fault);
+    }
+
+    destroy_error = proteus_plugin_loader_plugin_destroy(loader, plugin);
+
+    if (error->code == GLOBAL_NEXUS_ERROR_SUCCESS) {
+      error = destroy_error;
+    }
+  }
+
+  proteus_plugin_loader_destroy(loader);
+
+  return error;
+}
+
+/*
+Summary: writes the manifest with a fresh "files" for the walked files, hashing
+  each, and "interfaces" for a binary.
+*/
+static NexusError *c_package_manifest_write(NexusDataArena *arena, ProteusRuntime *proteus, const NexusPath *directory, const CFiles *files,
+                                            const NexusJson *manifest, NexusStringBuilder *builder) {
   NexusJsonWriter writer;
   NexusDataArena  scratch;
   NexusError     *error;
@@ -280,7 +329,7 @@ static NexusError *c_package_manifest_write(NexusDataArena *arena, const NexusPa
   nexus_json_writer_object_begin(&writer);
 
   for (i = 0U; i < manifest->count; i++) {
-    /* Both are the seal's to write. A content-only package records no interfaces. */
+    /* Both are the seal's to write. */
     if (!nexus_strings_string_equals(manifest->keys[i], C_MEMBER_FILES) && !nexus_strings_string_equals(manifest->keys[i], C_MEMBER_INTERFACES)) {
       nexus_json_writer_key(&writer, manifest->keys[i]);
       nexus_json_writer_value(&writer, manifest->items[i]);
@@ -317,18 +366,28 @@ static NexusError *c_package_manifest_write(NexusDataArena *arena, const NexusPa
   }
 
   nexus_json_writer_object_end(&writer);
-  nexus_json_writer_object_end(&writer);
   fault = c_manifest_references_check(arena, manifest, listed, listed_count);
 
   if (fault != NULL) {
     return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_NEXUS_JSON_ERROR_REFUSED, C_SEAL_REFUSAL, directory->buffer, fault);
   }
 
+  /* The binary is among the files, so it lies in the package. */
+  if (nexus_json_member_get(manifest, C_MEMBER_BINARY) != NULL) {
+    error = c_package_interfaces_record(proteus, directory, manifest, &writer);
+
+    if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
+      return error;
+    }
+  }
+
+  nexus_json_writer_object_end(&writer);
+
   return nexus_json_writer_finish(&writer);
 }
 
 /* Summary: seals within an arena that the caller releases. */
-static NexusError *c_package_seal_resolved(NexusDataArena *arena, const NexusPath *directory,
+static NexusError *c_package_seal_resolved(NexusDataArena *arena, ProteusRuntime *proteus, const NexusPath *directory,
                                            const byte private_key[NEXUS_SIGNATURE_ED25519_PRIVATE_KEY_SIZE], NexusStringBuilder *builder) {
   NexusError      *error;
   NexusPath        manifest_path;
@@ -366,15 +425,15 @@ static NexusError *c_package_seal_resolved(NexusDataArena *arena, const NexusPat
 
   fault = c_manifest_check(arena, manifest);
 
-  if (fault == NULL && nexus_json_member_get(manifest, C_MEMBER_BINARY) != NULL) {
-    fault = C_FAULT_BINARY;
+  if (fault == NULL && proteus == NULL && nexus_json_member_get(manifest, C_MEMBER_BINARY) != NULL) {
+    fault = C_FAULT_RUNTIME;
   }
 
   if (fault != NULL) {
     return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_NEXUS_JSON_ERROR_REFUSED, C_SEAL_REFUSAL, directory->buffer, fault);
   }
 
-  error = c_package_manifest_write(arena, directory, &files, manifest, builder);
+  error = c_package_manifest_write(arena, proteus, directory, &files, manifest, builder);
 
   if (error->code == GLOBAL_NEXUS_ERROR_SUCCESS) {
     error = nexus_signature_ed25519_sign(private_key, nexus_strings_string_builder_string_get(builder),
@@ -407,7 +466,6 @@ NexusError *concordia_package_seal(ProteusRuntime *proteus, const NexusPath *dir
   NexusError        *error;
 
   NEXUS_PROGRAM_PRECONDITION(directory != NULL && private_key != NULL, "concordia_package_seal: NULL argument");
-  (void)proteus;
 
   error = nexus_filesystem_path_resolve(directory, &resolved);
 
@@ -417,7 +475,7 @@ NexusError *concordia_package_seal(ProteusRuntime *proteus, const NexusPath *dir
 
   nexus_data_arena_initialize(&arena);
   builder = nexus_strings_string_builder_create_growable(0U);
-  error   = c_package_seal_resolved(&arena, &resolved, private_key, &builder);
+  error   = c_package_seal_resolved(&arena, proteus, &resolved, private_key, &builder);
 
   nexus_strings_string_builder_destroy(&builder);
   nexus_data_arena_release(&arena);

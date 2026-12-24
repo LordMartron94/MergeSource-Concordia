@@ -9,11 +9,12 @@ Description:
   object's create function, until the caller releases it, and returned pointers
   are read-only. Nothing is thread-safe: serialize all use of one catalog and
   what is made from it.
-  Built so far: sealing content-only packages, the catalog of package
-  directories and its issues, concordia_issue_format, the profile edits and
-  concordia_plan_compute. The other declarations have no definition yet, so
-  calling one fails to link. Of the profile's overrides a plan reads only
-  COK_IGNORE_RESOLVER and COK_CHOOSE_PROVIDER yet.
+  Built so far: sealing packages, the catalog of package directories and its
+  issues, concordia_issue_format, the profile edits, concordia_plan_compute,
+  concordia_trust_loader_apply, sessions and the journal. The other
+  declarations have no definition yet, so calling one fails to link. Of the
+  profile's overrides a plan reads only COK_IGNORE_RESOLVER and
+  COK_CHOOSE_PROVIDER yet.
 Layer: above Nexus, Proteus and Ordo.
 Errors:
   "asserts" in this file means a Nexus precondition: it halts a developer build
@@ -99,7 +100,15 @@ typedef struct ConcordiaTrust {
 } ConcordiaTrust;
 
 /*
-Summary: registers the same signers with the loader, and unsigned admission when allowed.
+Summary: concordia_trust_loader_apply registers the same signers with the loader.
+Description:
+  A session trusts each verified binary on the loader by its hash itself, so
+  unsigned packages need no setting of the loader and allow_unsigned does
+  nothing here.
+Errors:
+  NULL arguments and NULL signers with a signer_count assert, as do a signer's
+  identifiers that Proteus refuses. A key of zeros is returned as Proteus's
+  INVALID_SIGNER_KEY; the signers before it stay registered.
 */
 extern NEXUS_NODISCARD NexusError *concordia_trust_loader_apply(const ConcordiaTrust *trust, PPluginLoader *loader);
 
@@ -206,7 +215,9 @@ extern NEXUS_NODISCARD NexusError *concordia_catalog_package_reload(ConcordiaCat
 Summary: concordia_package_seal fills in "files" and "interfaces" and signs.
 Description:
   It rewrites concordia.json, without the layout the author gave it, and writes
-  concordia.sig. So far it seals content-only packages alone.
+  concordia.sig. A binary is admitted on a loader of its own, which runs none
+  of its code, and what it declares becomes "interfaces". It must record the
+  package's identifier and version.
 Params:
   proteus      may be NULL for a content-only package
   directory    borrowed
@@ -214,9 +225,11 @@ Params:
 Errors:
   A NULL directory or private_key asserts. Returns
   NEXUS_JSON_ERROR_REFUSED for a manifest that concordia_catalog_package_add
-  would reject and for one with a binary, NEXUS_FILESYSTEM_ERROR_NOT_REGULAR_FILE
-  for a link or a special file in the directory, and an OS error for I/O.
-  Nothing is written when the package is refused.
+  would reject, for a binary of another identifier or version and for a binary
+  without a proteus, NEXUS_FILESYSTEM_ERROR_NOT_REGULAR_FILE for a link or a
+  special file in the directory, Proteus's error for a binary it does not
+  admit, and an OS error for I/O. Nothing is written when the package is
+  refused.
 */
 extern NEXUS_NODISCARD NexusError *concordia_package_seal(ProteusRuntime *proteus, const NexusPath *directory,
                                                           const byte private_key[NEXUS_SIGNATURE_ED25519_PRIVATE_KEY_SIZE]);
@@ -448,21 +461,76 @@ extern const ConcordiaProposal *concordia_proposal_compute(NexusDataArena *arena
 
 /* The planned packages, started. */
 
+/*
+Summary: ConcordiaSession is what one start of a plan loaded.
+Ownership: from concordia_session_start; release with concordia_session_stop.
+  It borrows the loader and the catalog, which must outlive it.
+*/
 typedef struct ConcordiaSession ConcordiaSession;
 
 /*
-The application has created loader, set its trust rules and offered its interfaces. Each plugin is admitted, checked against
-its manifest (hash and interfaces), connected to the plugins it requires or uses, then started, in plan order. A failure skips
-that package and its dependents and becomes a session issue. journal (may be NULL) is written before each start.
+Summary: concordia_session_start loads the planned plugins, in plan order.
+Description:
+  The application has created loader, set its trust rules and offered its
+  interfaces. Each plugin's binary is trusted on the loader by the manifest's
+  hash for its own admission alone, admitted, checked against the manifest
+  (hash, identifier, version and interfaces) before any of its code runs,
+  connected and started. It is connected, for each interface it requires and
+  the host does not offer, to a package it requires or uses that exports it;
+  with several, the last in load order. A package that fails becomes a session
+  issue, CIK_LOAD_FAILED, and each one that requires it
+  CIK_REQUIREMENT_LEFT_OUT; the rest load. A package without a binary has
+  nothing to start.
+  A loader that admits plugins without authentication is given the file after
+  Concordia has compared its hash, so a file changed between the two is not
+  noticed there.
+Params:
+  catalog      borrowed; the one the plan was computed from
+  plan         read during the call
+  loader       borrowed until the session is stopped
+  journal      may be NULL; names the package while it starts, and is empty
+    once the start has returned. See concordia_journal_read.
+  out_session  out
+Errors:
+  A NULL catalog, plan, loader or out_session asserts. Returns an error when
+  the journal cannot be written or a failed plugin cannot be released; the
+  plugins started are then stopped and *out_session is NULL. When one of them
+  does not unload, that error is returned instead and *out_session is the
+  session, to be stopped again.
 */
 extern NEXUS_NODISCARD NexusError *concordia_session_start(const ConcordiaCatalog *catalog, const ConcordiaPlan *plan, PPluginLoader *loader,
                                                            const NexusPath *journal, ConcordiaSession **out_session);
-extern ConcordiaIssues             concordia_session_issues_get(const ConcordiaSession *session);
-/* NULL when that package did not start or has no binary. For binding the plugin's exports to the host. */
+/*
+Summary: concordia_session_issues_get gives what failed to load.
+Returns: the issues, valid until the session is stopped.
+Errors: a NULL session asserts.
+*/
+extern ConcordiaIssues concordia_session_issues_get(const ConcordiaSession *session);
+/*
+Summary: concordia_session_plugin_get gives a started plugin, for binding its
+  exports to the host.
+Returns: the plugin, or NULL when that package did not start or has no binary.
+Ownership: the session's; do not unload or destroy it.
+Errors: a NULL session or identifier asserts.
+*/
 extern PPlugin *concordia_session_plugin_get(const ConcordiaSession *session, const char *identifier);
-/* Unloads in reverse order. */
+/*
+Summary: concordia_session_stop unloads the plugins in reverse load order and
+  releases the session.
+Errors:
+  A NULL session asserts. Returns Proteus's error for a plugin that does not
+  unload; the session then keeps it and those before it, to be stopped again.
+*/
 extern NEXUS_NODISCARD NexusError *concordia_session_stop(ConcordiaSession *session);
-/* The package that was starting when the last run died, or NULL. */
+/*
+Summary: concordia_journal_read gives the package that was starting when the
+  last run died.
+Params: out_identifier  out; in the arena, or NULL when no start was cut short
+  and when there is no journal file
+Errors:
+  NULL arguments assert. Returns an error for a journal that cannot be read or
+  is longer than a plugin identifier.
+*/
 extern NEXUS_NODISCARD NexusError *concordia_journal_read(NexusDataArena *arena, const NexusPath *journal, const char **out_identifier);
 
 /* ---------------------------------------------------------------------------- */
