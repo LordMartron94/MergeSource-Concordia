@@ -80,12 +80,54 @@ static void c_test_add_record(NexusDataArena *arena) {
   c_test_value_expect(concordia_data_record_get(data, "potion", "bow"), "none", __LINE__);
 }
 
+#define C_TEST_FIELD(op, record, field, value)                                                                                                       \
+  "{\"op\":\"" op "\",\"type\":\"weapon\",\"record\":\"" record "\",\"field\":\"" field "\",\"value\":" value "}"
+#define C_TEST_REMOVE(record, field)  "{\"op\":\"remove\",\"type\":\"weapon\",\"record\":\"" record "\",\"field\":\"" field "\"}"
+#define C_TEST_REMOVE_RECORD(record)  "{\"op\":\"remove-record\",\"type\":\"weapon\",\"record\":\"" record "\"}"
+#define C_TEST_SWORD(value)           C_TEST_ADD_RECORD("weapon", "sword", value)
+
+/* Summary: each field operation, applied in plan order. */
+static void c_test_field_operations(NexusDataArena *arena) {
+  static const CTestMod mods[] = {
+      {"a", "[" C_TEST_SWORD("{\"damage\":10,\"name\":\"Iron\",\"cost\":5}") "," C_TEST_ADD_RECORD("weapon", "stick", "{}") "]"},
+      {"b", "[" C_TEST_FIELD("add", "sword", "damage", "5") "," C_TEST_FIELD("set", "sword", "name", "\"Steel\"") ","
+                C_TEST_FIELD("set", "sword", "reach", "[1,2]") "]"},
+      {"c", "[" C_TEST_FIELD("multiply", "sword", "damage", "3") "," C_TEST_REMOVE("sword", "cost") "," C_TEST_REMOVE_RECORD("stick") "]"}};
+
+  const ConcordiaData *data = c_test_data_compute(arena, mods, 3U);
+
+  C_TEST_REQUIRE(concordia_data_issues_get(data).count == 0U);
+  c_test_value_expect(concordia_data_record_get(data, "weapon", "sword"), "{\"damage\":45,\"name\":\"Steel\",\"reach\":[1,2]}", __LINE__);
+  c_test_value_expect(concordia_data_record_get(data, "weapon", "stick"), "none", __LINE__);
+  C_TEST_REQUIRE(concordia_data_record_count(data, "weapon") == 1U);
+}
+
+/* Summary: two whole numbers stay exact; a fraction or an exponent gives a double, which stays one. */
+static void c_test_numbers(NexusDataArena *arena) {
+  static const CTestMod mods[] = {
+      {"a", "[" C_TEST_SWORD("{\"exact\":9007199254740993,\"large\":3000000000,\"real\":1.5,\"whole\":2.5,\"exponent\":1e3}") ","
+                C_TEST_FIELD("add", "sword", "exact", "2") "," C_TEST_FIELD("multiply", "sword", "large", "-3000000000") ","
+                C_TEST_FIELD("add", "sword", "real", "1") "," C_TEST_FIELD("multiply", "sword", "whole", "4") ","
+                C_TEST_FIELD("add", "sword", "exponent", "1") "]"}};
+
+  const ConcordiaData *data = c_test_data_compute(arena, mods, 1U);
+
+  C_TEST_REQUIRE(concordia_data_issues_get(data).count == 0U);
+  c_test_value_expect(concordia_data_field_get(data, "weapon", "sword", "exact"), "9007199254740995", __LINE__);
+  c_test_value_expect(concordia_data_field_get(data, "weapon", "sword", "large"), "-9000000000000000000", __LINE__);
+  c_test_value_expect(concordia_data_field_get(data, "weapon", "sword", "real"), "2.5", __LINE__);
+  c_test_value_expect(concordia_data_field_get(data, "weapon", "sword", "whole"), "10.0", __LINE__);
+  c_test_value_expect(concordia_data_field_get(data, "weapon", "sword", "exponent"), "1001.0", __LINE__);
+}
+
 int main(void) {
   NexusDataArena arena;
 
   nexus_data_arena_initialize(&arena);
 
   c_test_add_record(&arena);
+  c_test_field_operations(&arena);
+  c_test_numbers(&arena);
 
   nexus_data_arena_release(&arena);
 

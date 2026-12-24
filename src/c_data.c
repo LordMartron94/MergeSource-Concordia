@@ -3,6 +3,12 @@
 #include "../concordia.h"
 #include "./c_internal.h"
 
+/* How a JSON number that is not a whole one is written. */
+#define C_NUMBER_POINT            "."
+#define C_NUMBER_EXPONENT         "e"
+#define C_NUMBER_EXPONENT_CAPITAL "E"
+#define C_NUMBER_FRACTION_ZERO    ".0"
+
 /* One field a patch touched. Absent after its removal; its steps stay. */
 typedef struct CDataField {
   const char      *name;
@@ -155,19 +161,126 @@ static void c_data_step_add(ConcordiaData *data, CDataField *field, const Concor
   field->value = step->result;
 }
 
-/* Summary: applies one operation, whose step carries the package, file and index. */
-static void c_data_operation_apply(ConcordiaData *data, const CPatchOperation *operation, ConcordiaStep *step) {
+/* Summary: TRUE for a number written without fraction or exponent, whose integer is exact. */
+static boolean c_data_number_is_whole(const NexusJson *number) {
+  return nexus_strings_string_find(number->text, C_NUMBER_POINT) == NULL && nexus_strings_string_find(number->text, C_NUMBER_EXPONENT) == NULL &&
+         nexus_strings_string_find(number->text, C_NUMBER_EXPONENT_CAPITAL) == NULL;
+}
+
+/*
+Summary: adds or multiplies two numbers. Two whole numbers give their exact
+  result, else a double does, written so that it reads as one again. NULL when
+  the result does not fit.
+*/
+static const NexusJson *c_data_number_compute(NexusDataArena *arena, ConcordiaOperation operation, const NexusJson *left, const NexusJson *right) {
+  NexusStringBuilder builder = nexus_strings_string_builder_create_growable(0U);
+  NexusJsonWriter    writer  = nexus_json_writer_create(&builder);
+  const NexusJson   *result  = NULL;
+  boolean            is_whole;
+  boolean            fits = TRUE;
+  NexusInt128        exact;
+  int64              integer = 0;
+  real64             real;
+  NexusError        *error;
+
+  is_whole = c_data_number_is_whole(left) && c_data_number_is_whole(right);
+
+  if (is_whole) {
+    fits = operation == COP_ADD ? nexus_int128_add(nexus_int128_from_int64(left->integer), nexus_int128_from_int64(right->integer), &exact)
+                                : nexus_int128_multiply(nexus_int128_from_int64(left->integer), nexus_int128_from_int64(right->integer), &exact);
+    fits = fits && nexus_int128_to_int64(exact, &integer);
+    nexus_json_writer_int64(&writer, integer);
+  } else {
+    real = operation == COP_ADD ? left->real + right->real : left->real * right->real;
+    nexus_json_writer_real64(&writer, real);
+  }
+
+  /* An infinity is the writer's to refuse. */
+  error = nexus_json_writer_finish(&writer);
+  fits  = fits && error->code == GLOBAL_NEXUS_ERROR_SUCCESS;
+
+  if (fits && !is_whole) {
+    NexusJson written;
+
+    nexus_memory_bytes_clear(&written, NEXUS_SIZEOF(written));
+    written.text = nexus_strings_string_builder_string_get(&builder);
+
+    if (c_data_number_is_whole(&written)) {
+      error = nexus_strings_string_builder_append(&builder, C_NUMBER_FRACTION_ZERO);
+      fits  = error->code == GLOBAL_NEXUS_ERROR_SUCCESS;
+    }
+  }
+
+  if (fits) {
+    error = nexus_json_parse(arena, nexus_strings_string_builder_string_get(&builder), nexus_strings_string_builder_length_get(&builder), &result);
+
+    if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
+      NEXUS_PROGRAM_PANIC_ERROR(error);
+    }
+  }
+
+  nexus_strings_string_builder_destroy(&builder);
+
+  return result;
+}
+
+/* Summary: applies add-record or remove-record, which touch every field of the record. */
+static const char *c_data_record_apply(ConcordiaData *data, const CPatchOperation *operation, ConcordiaStep *step) {
   CDataRecord *record = c_data_record_get(data, operation->type, operation->record);
   uint32       i;
 
-  step->operation    = operation->operation;
-  record->is_present = TRUE;
+  if (operation->operation == COP_ADD_RECORD) {
+    record->is_present = TRUE;
 
-  for (i = 0U; i < operation->value->count; i++) {
-    step->operand = operation->value->items[i];
-    step->result  = operation->value->items[i];
-    c_data_step_add(data, c_data_field_get(data, record, operation->value->keys[i]), step);
+    for (i = 0U; i < operation->value->count; i++) {
+      step->operand = operation->value->items[i];
+      step->result  = operation->value->items[i];
+      c_data_step_add(data, c_data_field_get(data, record, operation->value->keys[i]), step);
+    }
+
+    return NULL;
   }
+
+  record->is_present = FALSE;
+
+  for (i = 0U; i < record->field_count; i++) {
+    if (record->fields[i].value != NULL) {
+      c_data_step_add(data, &record->fields[i], step);
+    }
+  }
+
+  return NULL;
+}
+
+/* Summary: applies set, add, multiply or remove, which touch one field. */
+static const char *c_data_field_apply(ConcordiaData *data, const CPatchOperation *operation, ConcordiaStep *step) {
+  CDataRecord *record = c_data_record_find(data, operation->type, operation->record);
+  CDataField  *field  = c_data_field_find(record, operation->field);
+
+  step->operand = operation->value;
+  step->result  = operation->value; /* none for a removal */
+
+  if (operation->operation == COP_ADD || operation->operation == COP_MULTIPLY) {
+    step->result = c_data_number_compute(data->arena, operation->operation, field->value, operation->value);
+  }
+
+  c_data_step_add(data, field != NULL ? field : c_data_field_get(data, record, operation->field), step);
+
+  return NULL;
+}
+
+/*
+Summary: applies one operation, whose step carries the package, file and index.
+  NULL, or why it was skipped.
+*/
+static const char *c_data_operation_apply(ConcordiaData *data, const CPatchOperation *operation, ConcordiaStep *step) {
+  step->operation = operation->operation;
+
+  if (operation->operation == COP_ADD_RECORD || operation->operation == COP_REMOVE_RECORD) {
+    return c_data_record_apply(data, operation, step);
+  }
+
+  return c_data_field_apply(data, operation, step);
 }
 
 /* Summary: applies the operations of one patch file of a package. */
@@ -191,7 +304,7 @@ static void c_data_patch_apply(ConcordiaData *data, const char *package, const C
     step.index      = i;
 
     if (c_patch_operation_read(data->arena, entries->items[i], &operation) == NULL) {
-      c_data_operation_apply(data, &operation, &step);
+      (void)c_data_operation_apply(data, &operation, &step);
     }
   }
 }
