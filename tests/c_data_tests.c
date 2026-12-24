@@ -214,6 +214,92 @@ static void c_test_set_twice(NexusDataArena *arena) {
   C_TEST_REQUIRE(nexus_strings_string_equals(issues.items[1].package, "c") && nexus_strings_string_equals(issues.items[1].other, "b"));
 }
 
+/* One operation that does not apply, and what its issue says. */
+typedef struct CTestInvalid {
+  const char *operation;
+  const char *fault;
+  int         line;
+} CTestInvalid;
+
+/* Summary: an invalid operation is reported and skipped, and the operations around it apply. */
+static void c_test_invalid_operations(NexusDataArena *arena) {
+  static const char base[] = "[" C_TEST_SWORD(
+      "{\"damage\":10,\"name\":\"Iron\",\"large\":9223372036854775807,\"huge\":1e308}") "]";
+  static const CTestInvalid cases[] = {
+      {"1", "not an object", __LINE__},
+      {"{\"op\":\"set\",\"colour\":1}", "unknown member \"colour\"", __LINE__},
+      {"{}", "\"op\" is not an operation", __LINE__},
+      {"{\"op\":\"divide\",\"type\":\"weapon\",\"record\":\"sword\"}", "\"op\" is not an operation", __LINE__},
+      {"{\"op\":\"remove-record\",\"record\":\"sword\"}", "name as \"type\"", __LINE__},
+      {"{\"op\":\"remove-record\",\"type\":\"weapon\",\"record\":\"\"}", "name as \"record\"", __LINE__},
+      {"{\"op\":\"remove-record\",\"type\":\"weapon\",\"record\":\"sword\",\"value\":1}", "takes no \"value\"", __LINE__},
+      {"{\"op\":\"add-record\",\"type\":\"weapon\",\"record\":\"bow\"}", "needs a \"value\"", __LINE__},
+      {"{\"op\":\"set\",\"type\":\"weapon\",\"record\":\"sword\",\"value\":1}", "needs a \"field\"", __LINE__},
+      {C_TEST_FIELD("set", "sword", "", "1"), "name as \"field\"", __LINE__},
+      {C_TEST_ADD_RECORD("weapon", "bow", "3"), "not an object", __LINE__},
+      {C_TEST_SWORD("{}"), "there is such a record already", __LINE__},
+      {C_TEST_REMOVE_RECORD("bow"), "there is no such record", __LINE__},
+      {C_TEST_FIELD("set", "bow", "damage", "1"), "there is no such record", __LINE__},
+      {C_TEST_REMOVE("sword", "weight"), "there is no such field", __LINE__},
+      {C_TEST_FIELD("add", "sword", "weight", "1"), "there is no such field", __LINE__},
+      {C_TEST_FIELD("add", "sword", "name", "1"), "not a number", __LINE__},
+      {C_TEST_FIELD("multiply", "sword", "damage", "\"2\""), "not a number", __LINE__},
+      {C_TEST_FIELD("add", "sword", "large", "1"), "does not fit", __LINE__},
+      {C_TEST_FIELD("multiply", "sword", "large", "2"), "does not fit", __LINE__},
+      {C_TEST_FIELD("multiply", "sword", "huge", "10.0"), "does not fit", __LINE__}};
+
+  CTestMod             mods[2];
+  const ConcordiaData *data;
+  ConcordiaIssues      issues;
+  uint32               count = 0U;
+  char                 patches[512];
+  uint32               i;
+
+  mods[0].identifier = "a";
+  mods[0].patches    = base;
+  mods[1].identifier = "b";
+  mods[1].patches    = patches;
+
+  for (i = 0U; i < NEXUS_SIZEOF(cases) / NEXUS_SIZEOF(cases[0]); i++) {
+    (void)nexus_strings_string_format_with_truncation(patches, NEXUS_SIZEOF(patches), "[%s," C_TEST_FIELD("set", "sword", "after", "true") "]",
+                                                      cases[i].operation);
+    data   = c_test_data_compute(arena, mods, 2U);
+    issues = concordia_data_issues_get(data);
+
+    if (issues.count != 1U || issues.items[0].kind != CIK_INVALID_PATCH || !issues.items[0].is_warning ||
+        !nexus_strings_string_equals(issues.items[0].package, "b") || !nexus_strings_string_starts_with(issues.items[0].detail, "operation 0: ") ||
+        nexus_strings_string_find(issues.items[0].detail, cases[i].fault) == NULL) {
+      c_test_failure_report(__FILE__, cases[i].line, issues.count == 1U ? issues.items[0].detail : "not one issue");
+    }
+
+    c_test_value_expect(concordia_data_record_get(data, "weapon", "sword"),
+                        "{\"damage\":10,\"name\":\"Iron\",\"large\":9223372036854775807,\"huge\":1e308,\"after\":true}", cases[i].line);
+    C_TEST_REQUIRE(concordia_data_record_count(data, "weapon") == 1U);
+    (void)concordia_data_history_get(data, "weapon", "sword", "damage", &count);
+    C_TEST_REQUIRE(count == 1U);
+  }
+}
+
+/* Summary: a patch file that is not an array of operations is one issue, and the other packages patch. */
+static void c_test_invalid_files(NexusDataArena *arena) {
+  static const CTestMod mods[] = {{"a", "{"}, {"b", "{}"}, {"c", "[" C_TEST_SWORD("{}") "]"}, {"d", NULL}};
+
+  const ConcordiaData *data   = c_test_data_compute(arena, mods, 4U);
+  ConcordiaIssues      issues = concordia_data_issues_get(data);
+
+  C_TEST_REQUIRE(concordia_data_record_count(data, "weapon") == 1U);
+  C_TEST_REQUIRE(issues.count == 2U);
+
+  if (issues.count != 2U) {
+    return;
+  }
+
+  C_TEST_REQUIRE(issues.items[0].kind == CIK_INVALID_PATCH && nexus_strings_string_equals(issues.items[0].package, "a"));
+  C_TEST_REQUIRE(nexus_strings_string_find(issues.items[0].detail, "not valid JSON") != NULL);
+  C_TEST_REQUIRE(issues.items[1].kind == CIK_INVALID_PATCH && nexus_strings_string_equals(issues.items[1].package, "b"));
+  C_TEST_REQUIRE(nexus_strings_string_find(issues.items[1].detail, "not an array") != NULL);
+}
+
 int main(void) {
   NexusDataArena arena;
 
@@ -224,6 +310,8 @@ int main(void) {
   c_test_numbers(&arena);
   c_test_history(&arena);
   c_test_set_twice(&arena);
+  c_test_invalid_operations(&arena);
+  c_test_invalid_files(&arena);
 
   nexus_data_arena_release(&arena);
 

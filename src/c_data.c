@@ -12,6 +12,17 @@
 /* Between the type, record and field of an issue's detail. */
 #define C_DATA_SEPARATOR "/"
 
+#define C_FAULT_NOT_JSON       "not valid JSON ("
+#define C_FAULT_NOT_JSON_END   ")"
+#define C_FAULT_NOT_ARRAY      "not an array of operations"
+#define C_FAULT_RECORD_THERE   "there is such a record already"
+#define C_FAULT_NO_RECORD      "there is no such record"
+#define C_FAULT_NO_FIELD       "there is no such field"
+#define C_FAULT_NOT_NUMBER     "the field and the value are not a number each"
+#define C_FAULT_OVERFLOW       "the result does not fit a number"
+#define C_DETAIL_FILE          "%s: "
+#define C_DETAIL_OPERATION     "operation %u: "
+
 /* One field a patch touched. Absent after its removal; its steps stay. */
 typedef struct CDataField {
   const char      *name;
@@ -275,10 +286,16 @@ static const NexusJson *c_data_number_compute(NexusDataArena *arena, ConcordiaOp
 
 /* Summary: applies add-record or remove-record, which touch every field of the record. */
 static const char *c_data_record_apply(ConcordiaData *data, const CPatchOperation *operation, ConcordiaStep *step) {
-  CDataRecord *record = c_data_record_get(data, operation->type, operation->record);
+  CDataRecord *record     = c_data_record_find(data, operation->type, operation->record);
+  boolean      is_present = record != NULL && record->is_present;
   uint32       i;
 
   if (operation->operation == COP_ADD_RECORD) {
+    if (is_present) {
+      return C_FAULT_RECORD_THERE;
+    }
+
+    record             = c_data_record_get(data, operation->type, operation->record);
     record->is_present = TRUE;
 
     for (i = 0U; i < operation->value->count; i++) {
@@ -288,6 +305,10 @@ static const char *c_data_record_apply(ConcordiaData *data, const CPatchOperatio
     }
 
     return NULL;
+  }
+
+  if (!is_present) {
+    return C_FAULT_NO_RECORD;
   }
 
   record->is_present = FALSE;
@@ -304,20 +325,44 @@ static const char *c_data_record_apply(ConcordiaData *data, const CPatchOperatio
 /* Summary: applies set, add, multiply or remove, which touch one field. */
 static const char *c_data_field_apply(ConcordiaData *data, const CPatchOperation *operation, ConcordiaStep *step) {
   CDataRecord *record = c_data_record_find(data, operation->type, operation->record);
-  CDataField  *field  = c_data_field_find(record, operation->field);
+  CDataField  *field;
+  boolean      is_computed = operation->operation == COP_ADD || operation->operation == COP_MULTIPLY;
+  boolean      is_present;
+
+  if (record == NULL || !record->is_present) {
+    return C_FAULT_NO_RECORD;
+  }
+
+  field      = c_data_field_find(record, operation->field);
+  is_present = field != NULL && field->value != NULL;
+
+  /* Only a set makes a field. */
+  if (!is_present && operation->operation != COP_SET) {
+    return C_FAULT_NO_FIELD;
+  }
 
   step->operand = operation->value;
   step->result  = operation->value; /* none for a removal */
 
-  if (operation->operation == COP_ADD || operation->operation == COP_MULTIPLY) {
+  if (is_computed) {
+    if (field->value->kind != NJK_NUMBER || operation->value->kind != NJK_NUMBER) {
+      return C_FAULT_NOT_NUMBER;
+    }
+
     step->result = c_data_number_compute(data->arena, operation->operation, field->value, operation->value);
+
+    if (step->result == NULL) {
+      return C_FAULT_OVERFLOW;
+    }
   }
 
-  if (operation->operation == COP_SET && field != NULL) {
+  if (field == NULL) {
+    field = c_data_field_get(data, record, operation->field);
+  } else if (operation->operation == COP_SET) {
     c_data_set_check(data, field, operation, step->package);
   }
 
-  c_data_step_add(data, field != NULL ? field : c_data_field_get(data, record, operation->field), step);
+  c_data_step_add(data, field, step);
 
   return NULL;
 }
@@ -336,17 +381,59 @@ static const char *c_data_operation_apply(ConcordiaData *data, const CPatchOpera
   return c_data_field_apply(data, operation, step);
 }
 
+/*
+Summary: reports what of a patch file was skipped: the whole file when
+  operation_number is NULL, else one of its operations.
+*/
+static void c_data_patch_report(ConcordiaData *data, const char *package, const CPatch *patch, const uint32 *operation_number, const char *fault) {
+  NexusStringBuilder builder = nexus_strings_string_builder_create_growable(0U);
+  NexusError        *error   = NEXUS_PROGRAM_ERROR_SUCCESS();
+  const char        *detail;
+
+  if (patch->path != NULL) {
+    error = nexus_strings_string_builder_append_formatted(&builder, C_DETAIL_FILE, patch->path);
+  }
+
+  if (error->code == GLOBAL_NEXUS_ERROR_SUCCESS && operation_number != NULL) {
+    error = nexus_strings_string_builder_append_formatted(&builder, C_DETAIL_OPERATION, *operation_number);
+  }
+
+  if (error->code == GLOBAL_NEXUS_ERROR_SUCCESS) {
+    error = nexus_strings_string_builder_append(&builder, fault);
+  }
+
+  /* A growable builder has no failure. */
+  if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
+    NEXUS_PROGRAM_PANIC_ERROR(error);
+  }
+
+  detail = nexus_data_arena_text_copy(data->arena, nexus_strings_string_builder_string_get(&builder),
+                                      nexus_strings_string_builder_length_get(&builder));
+  nexus_strings_string_builder_destroy(&builder);
+  c_data_issue_add(data, CIK_INVALID_PATCH, package, NULL, detail);
+}
+
 /* Summary: applies the operations of one patch file of a package. */
 static void c_data_patch_apply(ConcordiaData *data, const char *package, const CPatch *patch) {
   CPatchOperation  operation;
   ConcordiaStep    step;
   const NexusJson *entries = NULL;
+  const char      *fault;
   NexusError      *error;
   uint32           i;
 
   error = nexus_json_parse(data->arena, patch->text, patch->size, &entries);
 
   if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
+    fault = c_text_join(data->arena, C_FAULT_NOT_JSON, error->message, C_FAULT_NOT_JSON_END);
+    c_data_patch_report(data, package, patch, NULL, fault);
+
+    return;
+  }
+
+  if (entries->kind != NJK_ARRAY) {
+    c_data_patch_report(data, package, patch, NULL, C_FAULT_NOT_ARRAY);
+
     return;
   }
 
@@ -356,8 +443,14 @@ static void c_data_patch_apply(ConcordiaData *data, const char *package, const C
     step.patch_file = patch->path;
     step.index      = i;
 
-    if (c_patch_operation_read(data->arena, entries->items[i], &operation) == NULL) {
-      (void)c_data_operation_apply(data, &operation, &step);
+    fault = c_patch_operation_read(data->arena, entries->items[i], &operation);
+
+    if (fault == NULL) {
+      fault = c_data_operation_apply(data, &operation, &step);
+    }
+
+    if (fault != NULL) {
+      c_data_patch_report(data, package, patch, &i, fault);
     }
   }
 }
