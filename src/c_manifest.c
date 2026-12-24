@@ -14,7 +14,6 @@
 #define C_FAULT_NOT_AMONG   "\" is not among \"files\""
 #define C_QUOTE             "\""
 
-#define C_FORMAT_NUMBER         1
 #define C_IDENTIFIER_LENGTH_MAX PROTEUS_PLUGIN_IDENTIFIER_LENGTH_MAX
 #define C_SEVERITY_WARNS        "warns"
 #define C_PATH_PART_HERE        "."
@@ -56,7 +55,7 @@ static const CMember c_incompatibility_members[] = {
 
 static const CMember c_hook_members[] = {{"point", CMK_STRING, TRUE, NULL}, {"replaces", CMK_BOOLEAN, FALSE, NULL}, {NULL, CMK_STRING, FALSE, NULL}};
 
-static const CMember c_manifest_members[] = {{"concordia", CMK_FORMAT, TRUE, NULL},
+static const CMember c_manifest_members[] = {{C_MEMBER_FORMAT, CMK_FORMAT, TRUE, NULL},
                                              {C_MEMBER_ID, CMK_IDENTIFIER, TRUE, NULL},
                                              {C_MEMBER_NAME, CMK_STRING, TRUE, NULL},
                                              {C_MEMBER_VERSION, CMK_VERSION, TRUE, NULL},

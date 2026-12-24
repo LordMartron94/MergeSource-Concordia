@@ -30,6 +30,11 @@ if(BUILD_TESTING)
     add_test(NAME concordia_catalog_tests COMMAND concordia_catalog_tests)
     set_tests_properties(concordia_catalog_tests PROPERTIES TIMEOUT 120)
 
+    add_executable(concordia_local_tests tests/c_local_tests.c)
+    target_link_libraries(concordia_local_tests PRIVATE ${concordia_project_options} Concordia::Concordia)
+    add_test(NAME concordia_local_tests COMMAND concordia_local_tests)
+    set_tests_properties(concordia_local_tests PROPERTIES TIMEOUT 120)
+
     add_executable(concordia_issue_tests tests/c_issue_tests.c)
     target_link_libraries(concordia_issue_tests PRIVATE ${concordia_project_options} Concordia::Concordia)
     add_test(NAME concordia_issue_tests COMMAND concordia_issue_tests)

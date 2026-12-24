@@ -8,6 +8,9 @@
 #define C_SIGNATURE_FILE "concordia.sig"
 
 /* Manifest members that more than one file names. */
+#define C_FORMAT_NUMBER 1
+
+#define C_MEMBER_FORMAT            "concordia"
 #define C_MEMBER_ID                "id"
 #define C_MEMBER_NAME              "name"
 #define C_MEMBER_VERSION           "version"
@@ -157,6 +160,15 @@ extern NEXUS_NODISCARD NexusError *c_trust_signature_check(NexusDataArena *arena
 /*
 Summary: reads and verifies the package in a directory. What is wrong with the
   package is in out_verification; an error is an unreadable directory or I/O.
+  A NULL trust reads a local package: no signature and no hash is held against
+  it, and one with a binary is refused.
 */
 extern NEXUS_NODISCARD NexusError *c_package_verify(NexusDataArena *arena, const NexusPath *directory, const ConcordiaTrust *trust,
                                                     CVerification *out_verification);
+
+/*
+Summary: verifies a package the application supplies, which has no files: its
+  manifest, and patches_json (may be NULL) kept as its one patch file, both
+  copied into the arena.
+*/
+extern void c_package_memory_verify(NexusDataArena *arena, const char *manifest_json, const char *patches_json, CVerification *out_verification);
