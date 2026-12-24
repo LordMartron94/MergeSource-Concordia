@@ -387,6 +387,64 @@ static void c_test_connection_by_name(const CTestHost *host, const NexusPath *ro
   c_test_run_destroy(&run);
 }
 
+/* Summary: requires that the issue at index is of kind and names package, other and cause; other and cause may be NULL. */
+static void c_test_issue_expect(ConcordiaIssues issues, uint32 index, ConcordiaIssueKind kind, const char *package, const char *other,
+                                const char *cause, int line) {
+  const ConcordiaIssue *issue;
+
+  if (index >= issues.count) {
+    c_test_failure_report(__FILE__, line, package);
+
+    return;
+  }
+
+  issue = &issues.items[index];
+
+  if (issue->kind != kind || issue->is_warning || !nexus_strings_string_equals(issue->package, package) ||
+      (other == NULL ? issue->other != NULL : issue->other == NULL || !nexus_strings_string_equals(issue->other, other)) ||
+      (cause == NULL ? issue->cause != NULL : issue->cause == NULL || !nexus_strings_string_equals(issue->cause, cause))) {
+    c_test_failure_report(__FILE__, line, issue->package);
+  }
+}
+
+static void c_test_detail_expect(ConcordiaIssues issues, uint32 index, const char *fault, int line) {
+  const char *detail = index < issues.count && issues.items[index].detail != NULL ? issues.items[index].detail : "no detail";
+
+  if (nexus_strings_string_find(detail, fault) == NULL) {
+    c_test_failure_report(__FILE__, line, detail);
+  }
+}
+
+/* Summary: a plugin that fails to start is skipped with what requires it, and the rest load. */
+static void c_test_failure(const CTestHost *host, const NexusPath *root) {
+  NexusPath         directory = c_test_path(root, "failure");
+  ConcordiaSession *session;
+  ConcordiaIssues   issues;
+  CTestRun          run;
+
+  c_test_run_create(host, &run, NULL);
+  c_test_run_package(host, &run, &directory, "base", C_TEST_PLUGIN_BASE, "");
+  c_test_run_package(host, &run, &directory, "failing", C_TEST_PLUGIN_FAILING, "");
+  c_test_run_package(host, &run, &directory, "needs", NULL, C_TEST_REQUIRES("failing"));
+  c_test_run_package(host, &run, &directory, "onward", NULL, C_TEST_REQUIRES("needs"));
+  c_test_run_package(host, &run, &directory, "app", C_TEST_PLUGIN_APP, C_TEST_REQUIRES("base") ",\"uses\":[{\"id\":\"failing\"}]");
+
+  session = c_test_run_start(&run, NULL);
+  c_test_run_written_expect(&run, "base+ failing+ app+ ", __LINE__);
+  issues = concordia_session_issues_get(session);
+  C_TEST_REQUIRE(issues.count == 3U);
+  c_test_issue_expect(issues, 0U, CIK_LOAD_FAILED, "failing", NULL, NULL, __LINE__);
+  c_test_issue_expect(issues, 1U, CIK_REQUIREMENT_LEFT_OUT, "needs", "failing", "failing", __LINE__);
+  c_test_issue_expect(issues, 2U, CIK_REQUIREMENT_LEFT_OUT, "onward", "needs", "failing", __LINE__);
+  c_test_detail_expect(issues, 0U, "failed during initialization", __LINE__);
+  C_TEST_REQUIRE(concordia_session_plugin_get(session, "failing") == NULL);
+  C_TEST_REQUIRE(c_test_run_probe(&run, session, "app") == 1);
+
+  c_test_succeed(concordia_session_stop(session));
+  c_test_run_written_expect(&run, "base+ failing+ app+ app- base- ", __LINE__);
+  c_test_run_destroy(&run);
+}
+
 int main(void) {
   NexusPath root;
   CTestHost host;
@@ -398,6 +456,7 @@ int main(void) {
   c_test_session(&host, &root);
   c_test_connection(&host, &root);
   c_test_connection_by_name(&host, &root);
+  c_test_failure(&host, &root);
   c_test_host_destroy(&host);
   c_test_succeed(nexus_filesystem_directory_delete(&root, TRUE));
 
