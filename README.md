@@ -10,8 +10,9 @@ So far it seals packages, verifies them into a catalog, loads the user's local
 packages and the application's in-memory ones, reads them again on request,
 plans the load order of the enabled ones, with provided names and
 incompatibilities, starts their plugins through Proteus, words each issue as a
-sentence and saves the user's profile with its overrides. Proposals and patched
-data are declared in `concordia.h` and not built yet.
+sentence, saves the user's profile with its overrides and proposes a changed one
+under which everything enabled loads. Patched data is declared in `concordia.h`
+and not built yet.
 
 Linux only, with GCC or Clang.
 
@@ -92,6 +93,25 @@ NexusError *saved = concordia_profile_write(&path, &profile);
 ```
 
 No override silences a trust or interface check.
+
+A proposal is a changed profile under which every enabled package loads. It
+applies nothing: print its changes, and use its profile if the user accepts them.
+
+```c
+const ConcordiaProposal *proposal = concordia_proposal_compute(&arena, catalog, &profile, NULL);
+if (proposal->status == CPS_PROPOSED) {
+  profile = proposal->profile;
+}
+```
+
+It enables packages and chooses versions, providers and resolvers, keeping what
+is enabled before it prefers newer versions. It disables a package or adds an
+override only when `ConcordiaProposalOptions.allowed` says so. When no profile
+holds, the status is `CPS_IMPOSSIBLE` and `proposal->issues` says why; when the
+step limit is reached first, it is `CPS_GAVE_UP`.
+`concordia_propose_packages_example` takes the arguments of the listing example,
+then the identifiers to enable, and prints a proposal's changes and then the
+order its profile loads in.
 
 A session starts the planned plugins through a Proteus loader that the
 application created and offered its interfaces on:

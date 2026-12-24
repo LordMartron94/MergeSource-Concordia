@@ -451,6 +451,19 @@ static uint32 c_plan_supplier_find(const CPlan *plan, const char *name, uint32 n
   return i;
 }
 
+/* Summary: the first provider of name that the profile forces after node, of those that can load, or the node count. */
+static uint32 c_plan_forced_provider_find(const CPlan *plan, const char *name, uint32 node, const boolean *is_loadable) {
+  uint32 i;
+
+  for (i = c_plan_provider_find(plan, name, 0U); i < plan->node_count; i = c_plan_provider_find(plan, name, i + 1U)) {
+    if (c_plan_forced_check(plan, i, node) && (is_loadable == NULL || is_loadable[i])) {
+      break;
+    }
+  }
+
+  return i;
+}
+
 /* Summary: TRUE when the profile forces every provider of name after node, so that none can be ordered before it. */
 static boolean c_plan_need_is_waived(const CPlan *plan, const char *name, uint32 node) {
   uint32 i;
@@ -481,9 +494,11 @@ static uint32 c_plan_loadable_provider_find(const CPlan *plan, const char *name,
 Summary: which nodes can load: those with no problem of their own whose every
   requirement can be met by one that can. Each need takes the provider that could
   load before its node, so these choices close no cycle. A waived requirement is
-  taken as met here and held against the result by c_plan_waivers_check.
+  taken as met here and held against the result by c_plan_waivers_check. So is,
+  once nothing else grows, a need that one of its providers is forced after.
 */
 static void c_plan_loadable_compute(CPlan *plan, const boolean *is_unavailable, const boolean *is_cyclic, boolean *is_loadable) {
+  boolean is_relaxed = FALSE;
   boolean is_grown;
   boolean is_met;
   uint32  provider;
@@ -517,7 +532,8 @@ static void c_plan_loadable_compute(CPlan *plan, const boolean *is_unavailable, 
 
         provider       = c_plan_supplier_find(plan, need->name, i, is_loadable);
         need->provider = provider;
-        is_met         = is_met && (provider < plan->node_count || c_plan_need_is_waived(plan, need->name, i));
+        is_met         = is_met && (provider < plan->node_count || c_plan_need_is_waived(plan, need->name, i) ||
+                                    (is_relaxed && c_plan_forced_provider_find(plan, need->name, i, NULL) < plan->node_count));
       }
 
       is_loadable[i] = is_met;
@@ -525,7 +541,11 @@ static void c_plan_loadable_compute(CPlan *plan, const boolean *is_unavailable, 
     }
 
     if (!is_grown) {
-      break;
+      if (is_relaxed) {
+        break;
+      }
+
+      is_relaxed = TRUE;
     }
   }
 }
@@ -541,6 +561,11 @@ static void c_plan_needs_link(CPlan *plan, const boolean *is_loadable) {
   for (i = 0U; i < plan->need_count; i++) {
     const CPlanNeed *need     = &plan->needs[i];
     uint32           provider = need->provider;
+
+    /* A node that loads with no supplier does so by a forced order: the edge is that waiver. */
+    if (provider == plan->node_count && is_loadable[need->node]) {
+      provider = c_plan_forced_provider_find(plan, need->name, need->node, is_loadable);
+    }
 
     if (provider == plan->node_count) {
       provider = c_plan_loadable_provider_find(plan, need->name, is_loadable);
@@ -574,8 +599,7 @@ static uint32 c_plan_waivers_check(const CPlan *plan, const boolean *is_loadable
   for (i = 0U; i < plan->need_count; i++) {
     const CPlanNeed *need = &plan->needs[i];
 
-    if (is_loadable[need->node] && c_plan_need_is_waived(plan, need->name, need->node) &&
-        c_plan_loadable_provider_find(plan, need->name, is_loadable) == plan->node_count) {
+    if (is_loadable[need->node] && c_plan_loadable_provider_find(plan, need->name, is_loadable) == plan->node_count) {
       *out_from = c_plan_provider_find(plan, need->name, 0U);
 
       return need->node;

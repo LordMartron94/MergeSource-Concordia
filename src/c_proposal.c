@@ -4,6 +4,8 @@
 #include "../concordia.h"
 #include "./c_internal.h"
 
+#define C_PROPOSAL_WITH_THE_REST "it cannot load with the rest"
+
 /*
 One installed package is one item. The items are numbered by identifier, newest
 version first, which is how Ordo breaks ties. The identifier comes first, for
@@ -24,6 +26,7 @@ typedef struct CProposalSet {
 typedef struct CProposalReason {
   const ConcordiaIssue *issues;
   uint32                count;
+  boolean               is_premise; /* no fault by itself: said when a conflict has nothing else to say */
 } CProposalReason;
 
 typedef struct CProposal {
@@ -109,8 +112,7 @@ static void c_proposal_items_collect(CProposal *proposal) {
   uint32         i;
 
   proposal->item_count = concordia_catalog_package_count(proposal->catalog);
-  proposal->items =
-      (CProposalItem *)nexus_data_arena_allocate(proposal->scratch, (uint_large)proposal->item_count * NEXUS_SIZEOF(*proposal->items));
+  proposal->items = (CProposalItem *)nexus_data_arena_allocate(proposal->scratch, (uint_large)proposal->item_count * NEXUS_SIZEOF(*proposal->items));
 
   for (i = 0U; i < proposal->item_count; i++) {
     proposal->items[i].package    = concordia_catalog_package_get(proposal->catalog, i);
@@ -128,8 +130,8 @@ static void c_proposal_wanted_collect(CProposal *proposal) {
   uint32 i;
   uint32 at;
 
-  proposal->wanted = (ConcordiaReference *)nexus_data_arena_allocate(
-      proposal->scratch, (uint_large)proposal->profile->enabled_count * NEXUS_SIZEOF(*proposal->wanted));
+  proposal->wanted = (ConcordiaReference *)nexus_data_arena_allocate(proposal->scratch,
+                                                                     (uint_large)proposal->profile->enabled_count * NEXUS_SIZEOF(*proposal->wanted));
 
   for (i = 0U; i < proposal->profile->enabled_count; i++) {
     for (at = 0U; at < proposal->wanted_count; at++) {
@@ -152,12 +154,13 @@ static CProposalReason c_proposal_reason_create(const CProposal *proposal, Conco
 
   issue = (ConcordiaIssue *)nexus_data_arena_allocate(proposal->arena, NEXUS_SIZEOF(*issue));
   nexus_memory_bytes_clear(issue, NEXUS_SIZEOF(*issue));
-  issue->kind    = kind;
-  issue->package = package;
-  issue->other   = other;
-  issue->detail  = detail;
-  reason.issues  = issue;
-  reason.count   = 1U;
+  issue->kind       = kind;
+  issue->package    = package;
+  issue->other      = other;
+  issue->detail     = detail;
+  reason.issues     = issue;
+  reason.count      = 1U;
+  reason.is_premise = FALSE;
 
   return reason;
 }
@@ -272,8 +275,8 @@ static void c_proposal_versions_limit(CProposal *proposal) {
     }
 
     (void)c_proposal_constraint_add(proposal, NULL, 0U, &versions, reason);
-    constraint      = proposal->constraints[proposal->constraint_count - 1U];
-    constraint.kind = OCK_AT_MOST_ONE;
+    constraint                                             = proposal->constraints[proposal->constraint_count - 1U];
+    constraint.kind                                        = OCK_AT_MOST_ONE;
     proposal->constraints[proposal->constraint_count - 1U] = constraint;
   }
 }
@@ -376,9 +379,10 @@ static void c_proposal_requirement_add(CProposal *proposal, uint32 item, const N
   CProposalSet    providers;
   CProposalReason reason;
   CProposalReason named_reason;
-  boolean         is_lifted;
-  uint32          first;
-  uint32          i;
+
+  boolean is_lifted;
+  uint32  first;
+  uint32  i;
 
   nexus_memory_bytes_clear(&any, NEXUS_SIZEOF(any));
   nexus_memory_bytes_clear(&ignoring, NEXUS_SIZEOF(ignoring));
@@ -393,13 +397,15 @@ static void c_proposal_requirement_add(CProposal *proposal, uint32 item, const N
     }
   }
 
-  named_reason = c_proposal_reason_create(proposal, CIK_WRONG_VERSION, package, named, C_FAULT_NAME_VERSION);
+  named_reason            = c_proposal_reason_create(proposal, CIK_WRONG_VERSION, package, named, C_FAULT_NAME_VERSION);
+  named_reason.is_premise = TRUE; /* save where nothing else could meet the requirement */
 
   if (!is_lifted) {
     CProposalSet lifting = ignoring;
 
     /* A version that the range refuses takes an override, and so does a provider of a ranged name. */
-    reason = c_proposal_reason_create(proposal, CIK_WRONG_VERSION, package, named, range);
+    reason            = c_proposal_reason_create(proposal, CIK_WRONG_VERSION, package, named, range);
+    reason.is_premise = TRUE;
 
     for (i = first; c_proposal_item_check(proposal, i, named); i++) {
       if (!c_proposal_range_check(proposal, i, range)) {
@@ -440,10 +446,16 @@ static void c_proposal_requirement_add(CProposal *proposal, uint32 item, const N
     }
   }
 
-  if (first < proposal->item_count) {
+  if (any.count > 0U) {
+    /* Something could meet it, so it is a fault only beside the others. */
+    reason            = range != NULL ? c_proposal_reason_create(proposal, CIK_WRONG_VERSION, package, named, range)
+                                      : c_proposal_reason_create(proposal, CIK_MISSING_REQUIREMENT, package, named, C_PROPOSAL_WITH_THE_REST);
+    reason.is_premise = TRUE;
+  } else if (first < proposal->item_count) {
     reason = c_proposal_reason_create(proposal, CIK_WRONG_VERSION, package, named, range);
-  } else if (providers.count > 0U && range != NULL) {
-    reason = named_reason;
+  } else if (providers.count > 0U) {
+    reason            = named_reason;
+    reason.is_premise = FALSE;
   } else {
     reason = c_proposal_reason_create(proposal, CIK_MISSING_REQUIREMENT, package, named, range);
   }
@@ -484,7 +496,7 @@ static CProposalReason c_proposal_clash_create(const CProposal *proposal, const 
   ConcordiaIssue  issue;
   ConcordiaIssue *held;
 
-  reason = c_proposal_reason_create(proposal, CIK_INCOMPATIBLE, is_later ? first : second, is_later ? second : first, detail);
+  reason                = c_proposal_reason_create(proposal, CIK_INCOMPATIBLE, is_later ? first : second, is_later ? second : first, detail);
   issue                 = reason.issues[0];
   issue.incompatibility = incompatibility;
   held                  = (ConcordiaIssue *)nexus_data_arena_allocate(proposal->arena, NEXUS_SIZEOF(*held));
@@ -578,8 +590,7 @@ static void c_proposal_record_add(CProposal *proposal, uint32 declarer, const Ne
   }
 
   (void)c_proposal_constraint_add(proposal, when, parties->count + 1U, &any,
-                                  c_proposal_clash_create(proposal, first, second, identifier,
-                                                          nexus_json_member_text_get(record, C_MEMBER_REASON)));
+                                  c_proposal_clash_create(proposal, first, second, identifier, nexus_json_member_text_get(record, C_MEMBER_REASON)));
 }
 
 static void c_proposal_records_add(CProposal *proposal) {
@@ -614,8 +625,7 @@ static void c_proposal_provision_add(CProposal *proposal, uint32 item, const Nex
   when[0] = c_proposal_one(proposal, item);
 
   for (i = c_proposal_item_find(proposal, name); c_proposal_item_check(proposal, i, name); i++) {
-    CProposalReason reason = c_proposal_clash_create(proposal, package, name, NULL,
-                                                     c_text_join(proposal->arena, name, C_FAULT_NAME_TAKEN, ""));
+    CProposalReason reason = c_proposal_clash_create(proposal, package, name, NULL, c_text_join(proposal->arena, name, C_FAULT_NAME_TAKEN, ""));
 
     /* A package that provides its own name never loads. */
     when[1] = c_proposal_one(proposal, i);
@@ -651,9 +661,9 @@ static void c_proposal_provision_add(CProposal *proposal, uint32 item, const Nex
     }
 
     when[1] = c_proposal_one(proposal, providers.items[i]);
-    (void)c_proposal_constraint_add(proposal, when, 2U, &lifting,
-                                    c_proposal_clash_create(proposal, package, other, name,
-                                                            c_text_join(proposal->arena, C_FAULT_EXCLUSIVE, name, "")));
+    (void)c_proposal_constraint_add(
+        proposal, when, 2U, &lifting,
+        c_proposal_clash_create(proposal, package, other, name, c_text_join(proposal->arena, C_FAULT_EXCLUSIVE, name, "")));
   }
 }
 
@@ -728,7 +738,10 @@ static void c_proposal_wishes_add(CProposal *proposal) {
   }
 
   for (first = 0U; first < proposal->item_count; first = end) {
-    for (end = first + 1U; c_proposal_item_check(proposal, end, proposal->items[first].identifier); end++) {
+    for (end = first + 1U;; end++) {
+      if (!c_proposal_item_check(proposal, end, proposal->items[first].identifier)) {
+        break;
+      }
     }
 
     for (at = end; at > first + 1U; at--) {
@@ -737,13 +750,13 @@ static void c_proposal_wishes_add(CProposal *proposal) {
   }
 }
 
-static void c_proposal_change_add(CProposal *proposal, ConcordiaChangeKind kind, const char *subject, const char *from, const char *to) {
+static void c_proposal_change_add(CProposal *proposal, ConcordiaChangeKind kind, const char *subject, const char *before, const char *after) {
   ConcordiaChange change;
 
   change.kind    = kind;
   change.subject = subject;
-  change.from    = from;
-  change.to      = to;
+  change.from    = before;
+  change.to      = after;
   c_list_append(proposal->arena, (void **)&proposal->changes, &proposal->change_count, &proposal->change_capacity, &change, NEXUS_SIZEOF(change));
 }
 
@@ -939,21 +952,301 @@ static void c_proposal_issue_add(CProposal *proposal, const ConcordiaIssue *issu
   c_list_append(proposal->arena, (void **)&proposal->issues, &proposal->issue_count, &proposal->issue_capacity, issue, NEXUS_SIZEOF(*issue));
 }
 
+static boolean c_proposal_text_equals(const char *left, const char *right) {
+  return left == NULL || right == NULL ? left == right : nexus_strings_string_equals(left, right);
+}
+
+/* Summary: adds an issue that is not said yet: two versions of a package can break one rule. */
+static void c_proposal_issue_add_once(CProposal *proposal, const ConcordiaIssue *issue) {
+  uint32 i;
+
+  for (i = 0U; i < proposal->issue_count; i++) {
+    const ConcordiaIssue *held = &proposal->issues[i];
+
+    if (held->kind == issue->kind && c_proposal_text_equals(held->package, issue->package) && c_proposal_text_equals(held->other, issue->other) &&
+        c_proposal_text_equals(held->incompatibility, issue->incompatibility) && c_proposal_text_equals(held->detail, issue->detail)) {
+      return;
+    }
+  }
+
+  c_proposal_issue_add(proposal, issue);
+}
+
 /* Summary: why nothing can be chosen, in package terms. */
 static void c_proposal_conflict_report(CProposal *proposal, const OrdoProblem *problem, const OrdoSolution *solution, uint64 step_limit) {
   OrdoConflict conflict;
+  uint32       first;
+  uint32       turn;
   uint32       i;
   uint32       at;
 
   conflict = ordo_conflict_compute(proposal->scratch, problem, solution, ORDO_INDEX_NONE, step_limit);
+  first    = proposal->issue_count;
 
-  for (i = 0U; i < conflict.constraint_count; i++) {
-    const CProposalReason *reason = &proposal->reasons[conflict.constraints[i]];
+  /* The faults; with none, what is asked for and cannot all be had. */
+  for (turn = 0U; turn < 2U && proposal->issue_count == first; turn++) {
+    for (i = 0U; i < conflict.constraint_count; i++) {
+      const CProposalReason *reason = &proposal->reasons[conflict.constraints[i]];
 
-    for (at = 0U; at < reason->count; at++) {
-      c_proposal_issue_add(proposal, &reason->issues[at]);
+      for (at = 0U; reason->is_premise == (turn == 1U) && at < reason->count; at++) {
+        c_proposal_issue_add_once(proposal, &reason->issues[at]);
+      }
     }
   }
+}
+
+/* Summary: the chosen item of identifier, or the item count. */
+static uint32 c_proposal_chosen_find(const CProposal *proposal, const char *identifier, const boolean *chosen) {
+  uint32 i;
+
+  for (i = c_proposal_item_find(proposal, identifier); c_proposal_item_check(proposal, i, identifier); i++) {
+    if (chosen[i]) {
+      return i;
+    }
+  }
+
+  return proposal->item_count;
+}
+
+/*
+Summary: TRUE when the profile forces the item of later after the one of
+  earlier, so that a requirement of later by earlier orders nothing.
+*/
+static boolean c_proposal_forced_check(const CProposal *proposal, uint32 later, uint32 earlier) {
+  return later != earlier &&
+         c_plan_override_check(proposal->profile, COK_ORDER_AFTER, proposal->items[later].identifier, proposal->items[earlier].identifier);
+}
+
+/*
+Summary: what an item must follow that is left out too: a package it requires,
+  else every chosen provider of a name it requires, else a package it is forced
+  after. None when nothing left out is ordered before it. For a name, out_name is
+  it.
+*/
+static CProposalSet c_proposal_blockers_collect(CProposal *proposal, uint32 item, const boolean *chosen, const boolean *is_left_out,
+                                                const char **out_name) {
+  const NexusJson *entries = nexus_json_member_get(proposal->items[item].package->manifest, C_MEMBER_REQUIRES);
+  CProposalSet     blockers;
+  uint32           i;
+  uint32           at;
+
+  nexus_memory_bytes_clear(&blockers, NEXUS_SIZEOF(blockers));
+  *out_name = NULL;
+
+  for (i = 0U; entries != NULL && i < entries->count; i++) {
+    const char *named  = nexus_json_member_text_get(entries->items[i], C_MEMBER_ID);
+    uint32      target = c_proposal_chosen_find(proposal, named, chosen);
+    boolean     is_held;
+    boolean     is_ordered;
+
+    if (target < proposal->item_count) {
+      if (is_left_out[target] && !c_proposal_forced_check(proposal, target, item)) {
+        c_proposal_set_add(proposal, &blockers, target);
+
+        return blockers;
+      }
+
+      continue;
+    }
+
+    is_held    = TRUE;
+    is_ordered = FALSE;
+
+    for (at = 0U; at < proposal->item_count; at++) {
+      if (chosen[at] && c_plan_provision_find(proposal->items[at].package, named) != NULL) {
+        is_held    = is_held && is_left_out[at];
+        is_ordered = is_ordered || !c_proposal_forced_check(proposal, at, item);
+        c_proposal_set_add(proposal, &blockers, at);
+      }
+    }
+
+    if (is_held && is_ordered) {
+      *out_name = named;
+
+      return blockers;
+    }
+
+    blockers.count = 0U;
+  }
+
+  for (i = 0U; i < proposal->profile->override_count; i++) {
+    const ConcordiaOverride *override = &proposal->profile->overrides[i];
+
+    if (override->kind != COK_ORDER_AFTER || override->other == NULL ||
+        !nexus_strings_string_equals(override->subject, proposal->items[item].identifier)) {
+      continue;
+    }
+
+    at = c_proposal_chosen_find(proposal, override->other, chosen);
+
+    if (at < proposal->item_count && is_left_out[at]) {
+      c_proposal_set_add(proposal, &blockers, at);
+
+      break;
+    }
+  }
+
+  return blockers;
+}
+
+/*
+Summary: leaves in is_left_out only the items that must follow another of those
+  left in. FALSE when none is left: no cycle holds anything back.
+*/
+static boolean c_proposal_stuck_keep(CProposal *proposal, const boolean *chosen, boolean *is_left_out) {
+  const char *name;
+  boolean     is_pruned;
+  boolean     is_any = FALSE;
+  uint32      i;
+
+  for (;;) {
+    is_pruned = FALSE;
+
+    for (i = 0U; i < proposal->item_count; i++) {
+      if (is_left_out[i] && c_proposal_blockers_collect(proposal, i, chosen, is_left_out, &name).count == 0U) {
+        is_left_out[i] = FALSE;
+        is_pruned      = TRUE;
+      }
+    }
+
+    if (!is_pruned) {
+      break;
+    }
+  }
+
+  for (i = 0U; i < proposal->item_count; i++) {
+    is_any = is_any || is_left_out[i];
+  }
+
+  return is_any;
+}
+
+/*
+Summary: a set of items each of which must follow another of the set, so that
+  none can be first: a cycle among the stuck ones, and all that its members must
+  follow. way_out gets the unchosen packages that would meet a name one of them
+  is held by.
+*/
+static void c_proposal_cycle_collect(CProposal *proposal, const boolean *chosen, const boolean *is_stuck, boolean *is_member, CProposalSet *way_out) {
+  CProposalSet members;
+  CProposalSet blockers;
+  const char  *name;
+  uint32       item;
+  uint32       i;
+  uint32       at;
+
+  nexus_memory_bytes_clear(&members, NEXUS_SIZEOF(members));
+
+  for (item = 0U; item < proposal->item_count; item++) {
+    if (is_stuck[item]) {
+      break;
+    }
+  }
+
+  /* The walk marks what it passes; the first item it meets again is on a cycle. */
+  for (;;) {
+    if (is_member[item]) {
+      break;
+    }
+
+    is_member[item] = TRUE;
+    item            = c_proposal_blockers_collect(proposal, item, chosen, is_stuck, &name).items[0];
+  }
+
+  nexus_memory_bytes_clear(is_member, (uint_large)proposal->item_count * NEXUS_SIZEOF(*is_member));
+  is_member[item] = TRUE;
+  c_proposal_set_add(proposal, &members, item);
+
+  for (i = 0U; i < members.count; i++) {
+    blockers = c_proposal_blockers_collect(proposal, members.items[i], chosen, is_stuck, &name);
+
+    for (at = 0U; at < blockers.count; at++) {
+      if (!is_member[blockers.items[at]]) {
+        is_member[blockers.items[at]] = TRUE;
+        c_proposal_set_add(proposal, &members, blockers.items[at]);
+      }
+    }
+
+    for (at = 0U; name != NULL && at < proposal->item_count; at++) {
+      if (!chosen[at] && (c_proposal_item_check(proposal, at, name) || c_plan_provision_find(proposal->items[at].package, name) != NULL)) {
+        c_proposal_set_add(proposal, way_out, at);
+      }
+    }
+  }
+}
+
+/*
+Summary: rules out a selection that the plan leaves something out of. Ordo's
+  solver ignores ordering, so this is a cycle: its members do not load together
+  unless another package meets a name that holds one of them.
+*/
+static void c_proposal_selection_exclude(CProposal *proposal, const boolean *chosen, const ConcordiaPlan *plan) {
+  CProposalReason reason;
+  CProposalSet    way_out;
+  ConcordiaIssue *issues;
+  OrdoItems      *when;
+  boolean        *is_left_out;
+  boolean        *is_member;
+
+  uint32 when_count = 0U;
+  uint32 i;
+  uint32 at;
+
+  nexus_memory_bytes_clear(&reason, NEXUS_SIZEOF(reason));
+  nexus_memory_bytes_clear(&way_out, NEXUS_SIZEOF(way_out));
+  when        = (OrdoItems *)nexus_data_arena_allocate(proposal->scratch, (uint_large)proposal->item_count * NEXUS_SIZEOF(*when));
+  is_left_out = (boolean *)nexus_data_arena_allocate(proposal->scratch, (uint_large)proposal->item_count * NEXUS_SIZEOF(*is_left_out));
+  is_member   = (boolean *)nexus_data_arena_allocate(proposal->scratch, (uint_large)proposal->item_count * NEXUS_SIZEOF(*is_member));
+
+  for (i = 0U; i < proposal->item_count; i++) {
+    is_left_out[i] = chosen[i];
+
+    for (at = 0U; at < plan->count; at++) {
+      if (concordia_catalog_package_get(proposal->catalog, plan->order[at]) == proposal->items[i].package) {
+        is_left_out[i] = FALSE;
+      }
+    }
+  }
+
+  nexus_memory_bytes_clear(is_member, (uint_large)proposal->item_count * NEXUS_SIZEOF(*is_member));
+
+  if (c_proposal_stuck_keep(proposal, chosen, is_left_out)) {
+    c_proposal_cycle_collect(proposal, chosen, is_left_out, is_member, &way_out);
+  } else {
+    /* No cycle to name: only this very selection is ruled out. */
+
+    for (i = 0U; i < proposal->item_count + proposal->ignore_count; i++) {
+      if (!chosen[i]) {
+        c_proposal_set_add(proposal, &way_out, i);
+      }
+    }
+
+    nexus_memory_bytes_copy(chosen, is_member, (uint_large)proposal->item_count * NEXUS_SIZEOF(*is_member));
+  }
+
+  issues = (ConcordiaIssue *)nexus_data_arena_allocate(proposal->arena, (uint_large)plan->issues.count * NEXUS_SIZEOF(*issues));
+
+  for (i = 0U; i < plan->issues.count; i++) {
+    const ConcordiaIssue *issue = &plan->issues.items[i];
+
+    if (issue->kind == CIK_CYCLE && !issue->is_overridden) {
+      at = c_proposal_chosen_find(proposal, issue->package, chosen);
+
+      if (at < proposal->item_count && is_member[at]) {
+        issues[reason.count++] = *issue;
+      }
+    }
+  }
+
+  reason.issues = issues;
+
+  for (i = 0U; i < proposal->item_count; i++) {
+    if (is_member[i]) {
+      when[when_count++] = c_proposal_one(proposal, i);
+    }
+  }
+
+  (void)c_proposal_constraint_add(proposal, when, when_count, &way_out, reason);
 }
 
 const ConcordiaProposal *concordia_proposal_compute(NexusDataArena *arena, const ConcordiaCatalog *catalog, const ConcordiaProfile *profile,
@@ -964,8 +1257,10 @@ const ConcordiaProposal *concordia_proposal_compute(NexusDataArena *arena, const
   OrdoSolution         solution;
   const ConcordiaPlan *plan;
   ConcordiaProposal   *result;
-  uint64               step_limit;
-  uint32               i;
+
+  uint64 step_limit;
+  uint64 used = 0U;
+  uint32 i;
 
   NEXUS_PROGRAM_PRECONDITION(arena != NULL && catalog != NULL && profile != NULL, "concordia_proposal_compute: NULL argument");
 
@@ -1000,33 +1295,61 @@ const ConcordiaProposal *concordia_proposal_compute(NexusDataArena *arena, const
   c_proposal_provisions_add(&proposal);
   c_proposal_wishes_add(&proposal);
 
-  problem.item_count       = proposal.item_count + proposal.ignore_count;
-  problem.constraint_count = proposal.constraint_count;
-  problem.constraints      = proposal.constraints;
-  problem.wish_count       = proposal.wish_count;
-  problem.wishes           = proposal.wishes;
-  solution                 = ordo_solution_compute(&scratch, &problem, step_limit);
+  for (;;) {
+    ConcordiaProfile     candidate;
+    const ConcordiaPlan *tried;
 
-  if (solution.status == OSS_SOLVED) {
-    result->status       = CPS_PROPOSED;
-    result->profile      = c_proposal_profile_create(&proposal, solution.chosen);
-    result->changes      = proposal.changes;
-    result->change_count = proposal.change_count;
-    result->issues       = concordia_plan_compute(arena, catalog, &result->profile)->issues;
-  } else if (solution.status == OSS_IMPOSSIBLE) {
-    result->status = CPS_IMPOSSIBLE;
-
-    /* The catalog's issues lead a plan's: a rejected package says why a requirement is missing. */
-    for (i = 0U; i < concordia_catalog_issues_get(catalog).count; i++) {
-      c_proposal_issue_add(&proposal, &plan->issues.items[i]);
+    if (used >= step_limit) {
+      result->status = CPS_GAVE_UP;
+      result->issues = plan->issues;
+      break;
     }
 
-    c_proposal_conflict_report(&proposal, &problem, &solution, step_limit);
-    result->issues.items = proposal.issues;
-    result->issues.count = proposal.issue_count;
-  } else {
-    result->status = CPS_GAVE_UP;
-    result->issues = plan->issues;
+    problem.item_count       = proposal.item_count + proposal.ignore_count;
+    problem.constraint_count = proposal.constraint_count;
+    problem.constraints      = proposal.constraints;
+    problem.wish_count       = proposal.wish_count;
+    problem.wishes           = proposal.wishes;
+    solution                 = ordo_solution_compute(&scratch, &problem, step_limit - used);
+    used += solution.steps;
+
+    if (solution.status == OSS_IMPOSSIBLE) {
+      result->status = CPS_IMPOSSIBLE;
+
+      /* The catalog's issues lead a plan's: a rejected package says why a requirement is missing. */
+      for (i = 0U; i < concordia_catalog_issues_get(catalog).count; i++) {
+        c_proposal_issue_add(&proposal, &plan->issues.items[i]);
+      }
+
+      c_proposal_conflict_report(&proposal, &problem, &solution, step_limit);
+      result->issues.items = proposal.issues;
+      result->issues.count = proposal.issue_count;
+      break;
+    }
+
+    /* An unfinished selection may let go of more than it has to, so it is not proposed. */
+    if (solution.status != OSS_SOLVED) {
+      result->status = CPS_GAVE_UP;
+      result->issues = plan->issues;
+      break;
+    }
+
+    candidate = c_proposal_profile_create(&proposal, solution.chosen);
+    tried     = concordia_plan_compute(arena, catalog, &candidate);
+
+    if (tried->count == candidate.enabled_count) {
+      result->status       = CPS_PROPOSED;
+      result->profile      = candidate;
+      result->changes      = proposal.changes;
+      result->change_count = proposal.change_count;
+      result->issues       = tried->issues;
+      break;
+    }
+
+    c_proposal_selection_exclude(&proposal, solution.chosen, tried);
+    proposal.changes         = NULL;
+    proposal.change_capacity = 0U;
+    used++; /* the exclusion counts as a step, so that the limit ends the search */
   }
 
   nexus_data_arena_release(&scratch);

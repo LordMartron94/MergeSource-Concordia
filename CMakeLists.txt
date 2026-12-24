@@ -89,10 +89,14 @@ if(BUILD_TESTING)
         add_executable(concordia_plan_packages_example examples/c_plan_packages.c)
         target_link_libraries(concordia_plan_packages_example PRIVATE ${concordia_project_options} Concordia::Concordia)
 
+        add_executable(concordia_propose_packages_example examples/c_propose_packages.c)
+        target_link_libraries(concordia_propose_packages_example PRIVATE ${concordia_project_options} Concordia::Concordia)
+
         add_test(NAME concordia_seal_tests COMMAND "${CMAKE_COMMAND}"
             "-DSEAL=$<TARGET_FILE:concordia_seal>"
             "-DLIST=$<TARGET_FILE:concordia_list_packages_example>"
             "-DPLAN=$<TARGET_FILE:concordia_plan_packages_example>"
+            "-DPROPOSE=$<TARGET_FILE:concordia_propose_packages_example>"
             "-DPLUGIN=$<TARGET_FILE:concordia_test_base>"
             "-DWORK_DIRECTORY=${CMAKE_CURRENT_BINARY_DIR}/seal-tests"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/c_seal_tests.cmake")

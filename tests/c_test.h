@@ -60,7 +60,7 @@ typedef struct CTestPackage {
 } CTestPackage;
 
 /* Summary: writes the package into its own directory below root and returns that directory. */
-static NEXUS_MAYBE_UNUSED NexusPath c_test_package_write(const NexusPath *root, const CTestPackage *package) {
+static NEXUS_MAYBE_UNUSED NexusPath c_test_members_write(const NexusPath *root, const CTestPackage *package) {
   char      manifest[C_TEST_MANIFEST_SIZE];
   char      name[256];
   NexusPath directory;
@@ -73,4 +73,13 @@ static NEXUS_MAYBE_UNUSED NexusPath c_test_package_write(const NexusPath *root, 
   c_test_file_write(&directory, "concordia.json", manifest);
 
   return directory;
+}
+
+/* Summary: a number below bound. */
+static NEXUS_MAYBE_UNUSED uint32 c_test_random(NexusRandomGenerator *generator, uint32 bound) {
+  uint32 value = 0U;
+
+  c_test_succeed(nexus_random_generator_uint32_bounded_get(generator, bound, &value));
+
+  return value;
 }
