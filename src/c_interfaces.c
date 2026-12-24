@@ -1,5 +1,6 @@
 #include <nexus.h>
 #include <proteus.h>
+#include <proteus_plugin_api.h>
 
 #include "./c_internal.h"
 
@@ -76,8 +77,8 @@ static void c_interfaces_constraint_write(NexusJsonWriter *writer, const Proteus
 }
 
 void c_interfaces_write(NexusJsonWriter *writer, PPluginLoader *loader, PPlugin *plugin) {
-  static const ProteusInterfaceDirection directions[] = {PROTEUS_INTERFACE_REQUIRES, PROTEUS_INTERFACE_PROVIDES};
   static const char *const               members[]    = {C_INTERFACES_REQUIRES, C_INTERFACES_PROVIDES};
+  static const ProteusInterfaceDirection directions[] = {PROTEUS_INTERFACE_REQUIRES, PROTEUS_INTERFACE_PROVIDES};
 
   ProteusPluginInterface declared;
   char                   version[C_INTERFACES_VERSION_CAPACITY];

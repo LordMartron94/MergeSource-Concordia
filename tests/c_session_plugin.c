@@ -75,7 +75,7 @@ static const ProteusPluginLifecycle c_plugin_lifecycle = {c_plugin_load, c_plugi
 #  define C_PLUGIN_REQUIRES(R) R(CTestJournal, PROTEUS_REQUIRED, C_PLUGIN_COMPATIBLE)
 #endif
 
-#if defined(C_PLUGIN_GREETS)
+#ifdef C_PLUGIN_GREETS
 #  define C_PLUGIN_PROVIDES(P) P(CTestGreeting)
 #elif defined(C_PLUGIN_ASKS)
 #  define C_PLUGIN_PROVIDES(P) P(CTestProbe)

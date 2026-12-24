@@ -1,11 +1,14 @@
 #include <nexus.h>
 #include <echo.h>
+#include <proteus.h>
+#include <proteus_plugin_api.h>
 
 #include "../concordia.h"
 #include "./c_session_interfaces.h"
 #include "./c_test.h"
 
 #define C_TEST_BINARY "plugin.so"
+#define C_TEST_DIE    "die" /* the argument of the run that is to die */
 
 static const byte c_test_seed[NEXUS_SIGNATURE_ED25519_PRIVATE_KEY_SIZE] = {1U};
 
@@ -71,13 +74,13 @@ static void c_test_trust_apply(const CTestHost *host) {
   proteus_plugin_loader_destroy(loader);
 }
 
-static void c_test_file_copy(const char *from, const NexusPath *to) {
+static void c_test_file_copy(const char *from, const NexusPath *target) {
   NexusPath  source = nexus_filesystem_path_create(from);
   byte      *bytes  = NULL;
   uint_large size   = 0U;
 
   c_test_succeed(nexus_filesystem_bytes_read_allocated(&source, &bytes, &size));
-  c_test_succeed(nexus_filesystem_bytes_write(to, bytes, size));
+  c_test_succeed(nexus_filesystem_bytes_write(target, bytes, size));
   nexus_memory_deallocate(bytes);
 }
 
@@ -206,6 +209,9 @@ typedef struct CTestRun {
 
   char       written[512]; /* What the plugins reported, in order. */
   uint_large length;
+
+  const NexusPath *journal_path;  /* when set, read at each report */
+  char             starting[256]; /* what the journal then named */
 } CTestRun;
 
 static void c_test_run_note(void *context, const char *event) {
@@ -215,6 +221,15 @@ static void c_test_run_note(void *context, const char *event) {
   NEXUS_PROGRAM_PRECONDITION_ALWAYS(run->length + size < NEXUS_SIZEOF(run->written), "the journal is full");
   nexus_memory_bytes_copy(event, run->written + run->length, size);
   run->length += size;
+
+  if (run->journal_path != NULL) {
+    const char *identifier = NULL;
+
+    c_test_succeed(concordia_journal_read(&run->arena, run->journal_path, &identifier));
+    nexus_strings_string_format_with_truncation(run->starting + nexus_strings_string_length_get(run->starting),
+                                                NEXUS_SIZEOF(run->starting) - nexus_strings_string_length_get(run->starting), "%s;",
+                                                identifier == NULL ? "-" : identifier);
+  }
 }
 
 /* Summary: a run that offers the journal and can look at a plugin's probe. */
@@ -329,10 +344,10 @@ static int32 c_test_host_greeting_build(void *context) {
 
 /* Summary: a consumer is connected to what it requires or uses, the last in load order of several. */
 static void c_test_connection(const CTestHost *host, const NexusPath *root) {
+  static const char *const names[]   = {"connect-uses", "connect-requires", "connect-named"};
   static const char *const members[] = {C_TEST_REQUIRES("base") ",\"uses\":[{\"id\":\"other\"}]",
                                         C_TEST_REQUIRES("other") ",\"uses\":[{\"id\":\"base\"}]", C_TEST_REQUIRES("base")};
   static const int32       answers[] = {2, 2, 1};
-  static const char *const names[]   = {"connect-uses", "connect-requires", "connect-named"};
 
   ConcordiaSession *session;
   CTestGreeting     greeting = {NULL, c_test_host_greeting_build};
@@ -446,7 +461,7 @@ static void c_test_failure(const CTestHost *host, const NexusPath *root) {
 }
 
 /* Summary: replaces the first from in a sealed manifest and drops the signature, which no longer fits. */
-static void c_test_manifest_change(const NexusPath *directory, const char *from, const char *to) {
+static void c_test_manifest_change(const NexusPath *directory, const char *from, const char *replacement) {
   NexusDataArena arena;
   NexusPath      signature = c_test_path(directory, "concordia.sig");
   const char    *text;
@@ -457,7 +472,7 @@ static void c_test_manifest_change(const NexusPath *directory, const char *from,
   text  = c_test_manifest_text(&arena, directory);
   found = nexus_strings_string_find(text, from);
   NEXUS_PROGRAM_PRECONDITION_ALWAYS(found != NULL, "the manifest does not say what is to change");
-  nexus_strings_string_format_with_truncation(changed, NEXUS_SIZEOF(changed), "%.*s%s%s", (int32)(found - text), text, to,
+  nexus_strings_string_format_with_truncation(changed, NEXUS_SIZEOF(changed), "%.*s%s%s", (int32)(found - text), text, replacement,
                                               found + nexus_strings_string_length_get(from));
   c_test_file_write(directory, "concordia.json", changed);
   c_test_succeed(nexus_filesystem_file_delete(&signature));
@@ -553,9 +568,93 @@ static void c_test_hash_trust(const CTestHost *host, const NexusPath *root) {
   c_test_run_destroy(&run);
 }
 
-int main(void) {
+/* Summary: the journal names the package that is starting, and nothing once all have started. */
+static void c_test_journal(const CTestHost *host, const NexusPath *root) {
+  NexusPath         directory = c_test_path(root, "journal");
+  NexusPath         journal   = c_test_path(root, "journal-file");
+  ConcordiaSession *session   = NULL;
+  const char       *identifier;
+  CTestRun          run;
+
+  c_test_run_create(host, &run, NULL);
+  c_test_run_package(host, &run, &directory, "app", C_TEST_PLUGIN_APP, C_TEST_REQUIRES("base"));
+  c_test_run_package(host, &run, &directory, "base", C_TEST_PLUGIN_BASE, "");
+
+  identifier = "unset";
+  c_test_succeed(concordia_journal_read(&run.arena, &journal, &identifier));
+  C_TEST_REQUIRE(identifier == NULL);
+
+  run.journal_path = &journal;
+  session          = c_test_run_start(&run, &journal);
+  run.journal_path = NULL;
+  C_TEST_REQUIRE(nexus_strings_string_equals(run.starting, "base;app;"));
+
+  identifier = "unset";
+  c_test_succeed(concordia_journal_read(&run.arena, &journal, &identifier));
+  C_TEST_REQUIRE(identifier == NULL);
+  c_test_succeed(concordia_session_stop(session));
+
+  /* A journal that cannot be written fails the start, and no plugin runs. */
+  run.length = 0U;
+  nexus_memory_bytes_clear(run.written, NEXUS_SIZEOF(run.written));
+  session = NULL;
+  C_TEST_REQUIRE(
+      concordia_session_start(run.catalog, concordia_plan_compute(&run.arena, run.catalog, &run.profile), run.loader, &directory, &session)->code !=
+      GLOBAL_NEXUS_ERROR_SUCCESS);
+  C_TEST_REQUIRE(session == NULL && run.length == 0U);
+  c_test_run_destroy(&run);
+}
+
+/* Summary: what the run that dies does: it starts a plugin that brings the process down. */
+static void c_test_dying_run(const CTestHost *host, const NexusPath *root) {
+  NexusPath directory = c_test_path(root, "dying");
+  NexusPath journal   = c_test_path(root, "dying-journal");
+  CTestRun  run;
+
+  c_test_run_create(host, &run, NULL);
+  c_test_run_package(host, &run, &directory, "base", C_TEST_PLUGIN_BASE, "");
+  c_test_run_package(host, &run, &directory, "crashing", C_TEST_PLUGIN_CRASHING, C_TEST_REQUIRES("base"));
+  (void)c_test_run_start(&run, &journal);
+}
+
+/* Summary: after a run that died, the journal names the package that was starting. */
+static void c_test_journal_after_death(const char *program, const NexusPath *root) {
+  const char              *argv[] = {NULL, C_TEST_DIE, NULL, NULL};
+  NexusProcessSpawnOptions options;
+  NexusProcessExitStatus   status;
+  NexusProcess            *process    = NULL;
+  NexusPath                journal    = c_test_path(root, "dying-journal");
+  const char              *identifier = NULL;
+  boolean                  has_exited = FALSE;
+  NexusDataArena           arena;
+
+  argv[0] = program;
+  argv[2] = root->buffer;
+  nexus_memory_object_clear(options);
+  options.argv = argv;
+  c_test_succeed(nexus_process_spawn(&options, &process));
+  c_test_succeed(nexus_process_wait(process, -1, &status, &has_exited));
+  C_TEST_REQUIRE(has_exited && (status.kind == NEXUS_PROCESS_EXIT_SIGNALED || status.detail != 0));
+  nexus_process_destroy(process);
+
+  nexus_data_arena_initialize(&arena);
+  c_test_succeed(concordia_journal_read(&arena, &journal, &identifier));
+  C_TEST_REQUIRE(identifier != NULL && nexus_strings_string_equals(identifier, "crashing"));
+  nexus_data_arena_release(&arena);
+}
+
+int main(int argc, char **argv) {
   NexusPath root;
   CTestHost host;
+
+  if (argc == 3 && nexus_strings_string_equals(argv[1], C_TEST_DIE)) {
+    root = nexus_filesystem_path_create(argv[2]);
+    c_test_host_create(&host);
+    c_test_dying_run(&host, &root);
+
+    /* Only reached when the plugin did not bring the process down. */
+    return 0;
+  }
 
   c_test_succeed(nexus_filesystem_directory_temporary_create("concordia", &root));
   c_test_host_create(&host);
@@ -567,6 +666,8 @@ int main(void) {
   c_test_failure(&host, &root);
   c_test_mismatches(&host, &root);
   c_test_hash_trust(&host, &root);
+  c_test_journal(&host, &root);
+  c_test_journal_after_death(argv[0], &root);
   c_test_host_destroy(&host);
   c_test_succeed(nexus_filesystem_directory_delete(&root, TRUE));
 

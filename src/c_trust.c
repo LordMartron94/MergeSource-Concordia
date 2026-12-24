@@ -1,4 +1,5 @@
 #include <nexus.h>
+#include <proteus.h>
 
 #include "../concordia.h"
 #include "./c_internal.h"

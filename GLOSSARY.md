@@ -8,6 +8,15 @@ Concordia manages the packages an application loads.
 A directory with a manifest that names every other file by its hash: what is installed, signed and loaded.
 _Avoid_: Mod (which is one use of a package), bundle
 
+**Plugin**:
+The binary of a package that has one.
+
+**Session**:
+One start of a plan: the plugins it loaded and what failed.
+
+**Journal**:
+A file that names the plugin that is starting, so that a run that dies says which.
+
 **Manifest**:
 The package's `concordia.json`.
 
