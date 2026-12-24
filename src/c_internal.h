@@ -8,6 +8,7 @@
 #define C_SIGNATURE_FILE "concordia.sig"
 
 /* Manifest members that more than one file names. */
+#define C_MEMBER_FORMAT            "concordia"
 #define C_MEMBER_ID                "id"
 #define C_MEMBER_NAME              "name"
 #define C_MEMBER_VERSION           "version"
@@ -26,6 +27,8 @@
 #define C_MEMBER_INCOMPATIBILITIES "incompatibilities"
 #define C_MEMBER_EXCLUSIVE         "exclusive"
 #define C_MEMBER_PROVIDES          "provides"
+
+#define C_FORMAT_NUMBER 1 /* of a manifest and of a profile */
 
 #define C_SEVERITY_BREAKS "breaks" /* an incompatibility that leaves a party out */
 
@@ -121,6 +124,36 @@ extern NEXUS_NODISCARD NexusError *c_files_read(NexusDataArena *arena, const Nex
                                                 uint_large *out_size);
 
 /* ---- MANIFEST ---- */
+
+typedef enum CMemberKind {
+  CMK_FORMAT,     /* the format number */
+  CMK_TEXT,       /* any string */
+  CMK_STRING,     /* not empty */
+  CMK_IDENTIFIER, /* a string no longer than a plugin identifier */
+  CMK_VERSION,
+  CMK_RANGE, /* a version range */
+  CMK_BOOLEAN,
+  CMK_SEVERITY,
+  CMK_STRINGS, /* an array of strings */
+  CMK_OBJECTS, /* an array of objects of the listed members */
+  CMK_TABLE,   /* any object */
+  CMK_HASHES   /* an object of paths and SHA-256 digests */
+} CMemberKind;
+
+typedef struct CMember CMember;
+
+struct CMember {
+  const char    *name;
+  CMemberKind    kind;
+  boolean        is_required;
+  const CMember *members; /* CMK_OBJECTS, ended by a NULL name */
+};
+
+/*
+Summary: what is wrong with a JSON object that must have the listed members and
+  no other, or NULL. A profile's form is checked with it too.
+*/
+extern const char *c_manifest_form_check(NexusDataArena *arena, const NexusJson *object, const CMember *members);
 
 /* Summary: what is wrong with the form of a parsed manifest, or NULL. */
 extern const char *c_manifest_check(NexusDataArena *arena, const NexusJson *manifest);

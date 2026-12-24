@@ -14,34 +14,10 @@
 #define C_FAULT_NOT_AMONG   "\" is not among \"files\""
 #define C_QUOTE             "\""
 
-#define C_FORMAT_NUMBER         1
 #define C_IDENTIFIER_LENGTH_MAX PROTEUS_PLUGIN_IDENTIFIER_LENGTH_MAX
 #define C_SEVERITY_WARNS        "warns"
 #define C_PATH_PART_HERE        "."
 #define C_PATH_PART_PARENT      ".."
-
-typedef enum CMemberKind {
-  CMK_FORMAT,     /* the format number */
-  CMK_STRING,     /* not empty */
-  CMK_IDENTIFIER, /* a string no longer than a plugin identifier */
-  CMK_VERSION,
-  CMK_RANGE, /* a version range */
-  CMK_BOOLEAN,
-  CMK_SEVERITY,
-  CMK_STRINGS, /* an array of strings */
-  CMK_OBJECTS, /* an array of objects of the listed members */
-  CMK_TABLE,   /* any object */
-  CMK_HASHES   /* an object of paths and SHA-256 digests */
-} CMemberKind;
-
-typedef struct CMember CMember;
-
-struct CMember {
-  const char    *name;
-  CMemberKind    kind;
-  boolean        is_required;
-  const CMember *members; /* CMK_OBJECTS, ended by a NULL name */
-};
 
 static const CMember c_reference_members[] = {
     {C_MEMBER_ID, CMK_IDENTIFIER, TRUE, NULL}, {C_MEMBER_VERSION, CMK_RANGE, FALSE, NULL}, {NULL, CMK_STRING, FALSE, NULL}};
@@ -56,7 +32,7 @@ static const CMember c_incompatibility_members[] = {
 
 static const CMember c_hook_members[] = {{"point", CMK_STRING, TRUE, NULL}, {"replaces", CMK_BOOLEAN, FALSE, NULL}, {NULL, CMK_STRING, FALSE, NULL}};
 
-static const CMember c_manifest_members[] = {{"concordia", CMK_FORMAT, TRUE, NULL},
+static const CMember c_manifest_members[] = {{C_MEMBER_FORMAT, CMK_FORMAT, TRUE, NULL},
                                              {C_MEMBER_ID, CMK_IDENTIFIER, TRUE, NULL},
                                              {C_MEMBER_NAME, CMK_STRING, TRUE, NULL},
                                              {C_MEMBER_VERSION, CMK_VERSION, TRUE, NULL},
@@ -103,8 +79,6 @@ static boolean c_manifest_path_is_inside(const char *path) {
   return TRUE;
 }
 
-static const char *c_manifest_object_check(NexusDataArena *arena, const NexusJson *object, const CMember *members);
-
 /* Summary: what is wrong with one member's value, or NULL. */
 static const char *c_manifest_value_check(NexusDataArena *arena, const NexusJson *value, const CMember *member) {
   NexusSemanticVersion version;
@@ -121,6 +95,9 @@ static const char *c_manifest_value_check(NexusDataArena *arena, const NexusJson
     }
 
     return NULL;
+  case CMK_TEXT:
+    is_valid = value->kind == NJK_STRING;
+    break;
   case CMK_STRING:
     is_valid = value->kind == NJK_STRING && value->text[0] != '\0';
     break;
@@ -155,7 +132,7 @@ static const char *c_manifest_value_check(NexusDataArena *arena, const NexusJson
       is_valid = value->items[i]->kind == NJK_OBJECT;
 
       if (is_valid) {
-        fault = c_manifest_object_check(arena, value->items[i], member->members);
+        fault = c_manifest_form_check(arena, value->items[i], member->members);
 
         if (fault != NULL) {
           return fault;
@@ -188,7 +165,7 @@ static const char *c_manifest_value_check(NexusDataArena *arena, const NexusJson
   return is_valid ? NULL : c_text_join(arena, C_QUOTE, member->name, C_FAULT_WRONG_FORM);
 }
 
-static const char *c_manifest_object_check(NexusDataArena *arena, const NexusJson *object, const CMember *members) {
+const char *c_manifest_form_check(NexusDataArena *arena, const NexusJson *object, const CMember *members) {
   const NexusJson *value;
   const CMember   *member;
   const char      *fault;
@@ -232,7 +209,7 @@ const char *c_manifest_check(NexusDataArena *arena, const NexusJson *manifest) {
     return C_FAULT_NOT_OBJECT;
   }
 
-  return c_manifest_object_check(arena, manifest, c_manifest_members);
+  return c_manifest_form_check(arena, manifest, c_manifest_members);
 }
 
 const char *c_manifest_references_check(NexusDataArena *arena, const NexusJson *manifest, const char *const *files, uint32 file_count) {
