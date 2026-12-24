@@ -82,18 +82,10 @@ ConcordiaCatalog *concordia_catalog_create(NexusDataArena *arena) {
   return catalog;
 }
 
-NexusError *concordia_catalog_package_add(ConcordiaCatalog *catalog, const NexusPath *directory, const ConcordiaTrust *trust) {
+/* Summary: verifies one directory and adds what is found; a NULL trust reads it as a local package. */
+static NexusError *c_catalog_verify_admit(ConcordiaCatalog *catalog, const NexusPath *directory, const ConcordiaTrust *trust) {
   NexusError   *error;
   CVerification verification;
-  uint32        i;
-
-  NEXUS_PROGRAM_PRECONDITION(catalog != NULL && directory != NULL && trust != NULL, "concordia_catalog_package_add: NULL argument");
-  NEXUS_PROGRAM_PRECONDITION(trust->signer_count == 0U || trust->signers != NULL, "concordia_catalog_package_add: NULL signers");
-
-  for (i = 0U; i < trust->signer_count; i++) {
-    NEXUS_PROGRAM_PRECONDITION(trust->signers[i].identifiers != NULL && trust->signers[i].identifiers[0] != '\0',
-                               "concordia_catalog_package_add: a signer without identifiers");
-  }
 
   error = c_package_verify(catalog->arena, directory, trust, &verification);
 
@@ -107,6 +99,62 @@ NexusError *concordia_catalog_package_add(ConcordiaCatalog *catalog, const Nexus
   return NEXUS_PROGRAM_ERROR_SUCCESS();
 }
 
+/* Summary: verifies each subdirectory, in name order, up to the first error. */
+static NexusError *c_catalog_subdirectories_admit(ConcordiaCatalog *catalog, const NexusPath *directory, const ConcordiaTrust *trust) {
+  NexusDataArena scratch;
+  NexusPath      package_path;
+  CFiles         entries;
+  NexusError    *error;
+  uint32         i;
+
+  nexus_data_arena_initialize(&scratch);
+  error = c_files_collect(&scratch, directory, FALSE, &entries);
+
+  for (i = 0U; error->code == GLOBAL_NEXUS_ERROR_SUCCESS && i < entries.count; i++) {
+    if (entries.items[i].type == NPT_DIRECTORY) {
+      package_path = *directory;
+      nexus_filesystem_path_join(&package_path, entries.items[i].path);
+      error = c_catalog_verify_admit(catalog, &package_path, trust);
+    }
+  }
+
+  nexus_data_arena_release(&scratch);
+
+  return error;
+}
+
+/* Summary: asserts what every call that takes a trust requires of it. */
+static void c_catalog_trust_check(const ConcordiaTrust *trust) {
+  uint32 i;
+
+  NEXUS_PROGRAM_PRECONDITION(trust != NULL && (trust->signer_count == 0U || trust->signers != NULL), "concordia_catalog: NULL trust or signers");
+
+  for (i = 0U; i < trust->signer_count; i++) {
+    NEXUS_PROGRAM_PRECONDITION(trust->signers[i].identifiers != NULL && trust->signers[i].identifiers[0] != '\0',
+                               "concordia_catalog: a signer without identifiers");
+  }
+}
+
+NexusError *concordia_catalog_package_add(ConcordiaCatalog *catalog, const NexusPath *directory, const ConcordiaTrust *trust) {
+  NEXUS_PROGRAM_PRECONDITION(catalog != NULL && directory != NULL, "concordia_catalog_package_add: NULL argument");
+  c_catalog_trust_check(trust);
+
+  return c_catalog_verify_admit(catalog, directory, trust);
+}
+
+NexusError *concordia_catalog_directory_add(ConcordiaCatalog *catalog, const NexusPath *directory, const ConcordiaTrust *trust) {
+  NEXUS_PROGRAM_PRECONDITION(catalog != NULL && directory != NULL, "concordia_catalog_directory_add: NULL argument");
+  c_catalog_trust_check(trust);
+
+  return c_catalog_subdirectories_admit(catalog, directory, trust);
+}
+
+NexusError *concordia_catalog_local_add(ConcordiaCatalog *catalog, const NexusPath *directory) {
+  NEXUS_PROGRAM_PRECONDITION(catalog != NULL && directory != NULL, "concordia_catalog_local_add: NULL argument");
+
+  return c_catalog_subdirectories_admit(catalog, directory, NULL);
+}
+
 NexusError *concordia_catalog_memory_add(ConcordiaCatalog *catalog, const char *manifest_json, const char *patches_json) {
   CVerification verification;
 
@@ -116,31 +164,6 @@ NexusError *concordia_catalog_memory_add(ConcordiaCatalog *catalog, const char *
   c_catalog_admit(catalog, &verification, verification.identifier != NULL ? verification.identifier : C_CATALOG_MEMORY);
 
   return NEXUS_PROGRAM_ERROR_SUCCESS();
-}
-
-NexusError *concordia_catalog_directory_add(ConcordiaCatalog *catalog, const NexusPath *directory, const ConcordiaTrust *trust) {
-  NexusDataArena scratch;
-  NexusPath      package_path;
-  CFiles         entries;
-  NexusError    *error;
-  uint32         i;
-
-  NEXUS_PROGRAM_PRECONDITION(catalog != NULL && directory != NULL && trust != NULL, "concordia_catalog_directory_add: NULL argument");
-
-  nexus_data_arena_initialize(&scratch);
-  error = c_files_collect(&scratch, directory, FALSE, &entries);
-
-  for (i = 0U; error->code == GLOBAL_NEXUS_ERROR_SUCCESS && i < entries.count; i++) {
-    if (entries.items[i].type == NPT_DIRECTORY) {
-      package_path = *directory;
-      nexus_filesystem_path_join(&package_path, entries.items[i].path);
-      error = concordia_catalog_package_add(catalog, &package_path, trust);
-    }
-  }
-
-  nexus_data_arena_release(&scratch);
-
-  return error;
 }
 
 uint32 concordia_catalog_package_count(const ConcordiaCatalog *catalog) {

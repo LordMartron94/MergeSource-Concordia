@@ -1,3 +1,5 @@
+#include <unistd.h> /* symlink: Nexus cannot make a link */
+
 #include <nexus.h>
 
 #include "../concordia.h"
@@ -70,6 +72,59 @@ static void c_test_memory_refused(NexusDataArena *arena) {
   }
 }
 
+/* Summary: each subdirectory loads without a signature or hashes, unless it names a binary or holds a link. */
+static void c_test_local_add(const NexusPath *root, NexusDataArena *arena) {
+  ConcordiaCatalog       *catalog;
+  const ConcordiaPackage *package;
+  ConcordiaIssues         issues;
+  NexusPath               local;
+  NexusPath               path;
+
+  local = c_test_path(root, "local");
+  /* What a copy of a sealed package leaves behind is not held against it. */
+  c_test_file_write(&local, "a_data/concordia.json",
+                    "{\"concordia\":1,\"id\":\"mine\",\"name\":\"Mine\",\"version\":\"1.0.0\",\"patches\":[\"p.json\"],"
+                    "\"files\":{\"p.json\":\"0000000000000000000000000000000000000000000000000000000000000000\"}}");
+  c_test_file_write(&local, "a_data/concordia.sig", "not a signature");
+  c_test_file_write(&local, "a_data/p.json", "[]");
+  c_test_file_write(&local, "a_data/notes.txt", "unlisted");
+  c_test_file_write(&local, "b_code/concordia.json", "{\"concordia\":1,\"id\":\"code\",\"name\":\"C\",\"version\":\"1.0.0\",\"binary\":\"c.so\"}");
+  c_test_file_write(&local, "b_code/c.so", "code");
+  c_test_file_write(&local, "c_unpatched/concordia.json",
+                    "{\"concordia\":1,\"id\":\"holes\",\"name\":\"H\",\"version\":\"1.0.0\",\"patches\":[\"none.json\"]}");
+  c_test_file_write(&local, "d_linked/concordia.json", "{\"concordia\":1,\"id\":\"linked\",\"name\":\"L\",\"version\":\"1.0.0\"}");
+  path = c_test_path(&local, "d_linked/out");
+  C_TEST_REQUIRE(symlink(root->buffer, path.buffer) == 0);
+  c_test_file_write(&local, "note.txt", "not a package");
+
+  catalog = concordia_catalog_create(arena);
+  c_test_succeed(concordia_catalog_local_add(catalog, &local));
+  issues = concordia_catalog_issues_get(catalog);
+  C_TEST_REQUIRE(concordia_catalog_package_count(catalog) == 1U);
+  C_TEST_REQUIRE(issues.count == 3U);
+
+  if (concordia_catalog_package_count(catalog) != 1U || issues.count != 3U) {
+    return;
+  }
+
+  package = concordia_catalog_package_get(catalog, 0U);
+  C_TEST_REQUIRE(nexus_strings_string_equals(package->identifier, "mine"));
+  C_TEST_REQUIRE(nexus_strings_string_ends_with(package->directory, "/a_data"));
+  C_TEST_REQUIRE(!package->has_binary && !package->is_signed);
+
+  C_TEST_REQUIRE(issues.items[0].kind == CIK_REJECTED_MANIFEST && !issues.items[0].is_warning);
+  C_TEST_REQUIRE(nexus_strings_string_equals(issues.items[0].package, "code"));
+  C_TEST_REQUIRE(nexus_strings_string_find(issues.items[0].detail, "binary") != NULL);
+  C_TEST_REQUIRE(nexus_strings_string_equals(issues.items[1].package, "holes"));
+  C_TEST_REQUIRE(nexus_strings_string_find(issues.items[1].detail, "\"none.json\"") != NULL);
+  C_TEST_REQUIRE(nexus_strings_string_equals(issues.items[2].package, "d_linked") ||
+                 nexus_strings_string_ends_with(issues.items[2].package, "/d_linked"));
+  C_TEST_REQUIRE(nexus_strings_string_find(issues.items[2].detail, "\"out\" is a link") != NULL);
+
+  path = c_test_path(root, "absent");
+  C_TEST_REQUIRE(concordia_catalog_local_add(catalog, &path)->code != GLOBAL_NEXUS_ERROR_SUCCESS);
+}
+
 int main(void) {
   NexusDataArena arena;
   NexusPath      root;
@@ -79,6 +134,7 @@ int main(void) {
 
   c_test_memory_add(&arena);
   c_test_memory_refused(&arena);
+  c_test_local_add(&root, &arena);
 
   c_test_succeed(nexus_filesystem_directory_delete(&root, TRUE));
   nexus_data_arena_release(&arena);

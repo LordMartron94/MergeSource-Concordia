@@ -14,6 +14,7 @@
 #define C_FAULT_RUNTIME     "a package with a binary needs a Proteus runtime to be sealed"
 #define C_SEAL_REFUSAL      "'%s': %s"
 #define C_SEAL_NOT_FILE     "'%s': \"%s\" is a link or not a regular file"
+#define C_FAULT_LOCAL_CODE  "a local package holds data only, and this one names a binary"
 #define C_CLOSE_PARENTHESIS ")"
 #define C_QUOTE             "\""
 
@@ -68,6 +69,57 @@ typedef struct CListed {
   byte        digest[NEXUS_HASH_SHA256_SIZE];
 } CListed;
 
+/* Summary: TRUE for a file that a manifest lists: not the manifest or its signature. */
+static boolean c_package_file_is_content(const CFile *file) {
+  return file->type == NPT_FILE && !nexus_strings_string_equals(file->path, C_MANIFEST_FILE) &&
+         !nexus_strings_string_equals(file->path, C_SIGNATURE_FILE);
+}
+
+/* Summary: keeps the patch files of a local package as they are now. */
+static NexusError *c_package_local_patches_read(NexusDataArena *arena, const NexusPath *directory, CPackage *package) {
+  NexusError *error;
+  byte       *bytes;
+  uint32      i;
+
+  for (i = 0U; i < package->patch_count; i++) {
+    error = c_files_read(arena, directory, package->patches[i].path, &bytes, &package->patches[i].size);
+
+    if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
+      return error;
+    }
+
+    bytes[package->patches[i].size] = '\0';
+    package->patches[i].text        = (const char *)bytes;
+  }
+
+  return NEXUS_PROGRAM_ERROR_SUCCESS();
+}
+
+/*
+Summary: what a local package's manifest names that it may not or does not
+  hold, or NULL. Its "files" are not read.
+*/
+static const char *c_package_local_check(NexusDataArena *arena, const NexusJson *manifest, const CFiles *files) {
+  const char **present;
+  uint32       present_count = 0U;
+  uint32       i;
+
+  if (nexus_json_member_get(manifest, C_MEMBER_BINARY) != NULL) {
+    return C_FAULT_LOCAL_CODE;
+  }
+
+  present = (const char **)nexus_data_arena_allocate(arena, (uint_large)files->count * NEXUS_SIZEOF(*present));
+
+  for (i = 0U; i < files->count; i++) {
+    if (c_package_file_is_content(&files->items[i])) {
+      present[present_count] = files->items[i].path;
+      present_count++;
+    }
+  }
+
+  return c_manifest_references_check(arena, manifest, present, present_count);
+}
+
 /* Summary: hashes each file and holds it against the list, both sorted by path. */
 static NexusError *c_package_files_verify(NexusDataArena *arena, const NexusPath *directory, const CFiles *files, const NexusJson *listed_files,
                                           CPackage *package, const char **out_fault) {
@@ -102,8 +154,7 @@ static NexusError *c_package_files_verify(NexusDataArena *arena, const NexusPath
   }
 
   for (i = 0U; i < files->count; i++) {
-    if (files->items[i].type != NPT_FILE || nexus_strings_string_equals(files->items[i].path, C_MANIFEST_FILE) ||
-        nexus_strings_string_equals(files->items[i].path, C_SIGNATURE_FILE)) {
+    if (!c_package_file_is_content(&files->items[i])) {
       continue;
     }
 
@@ -225,7 +276,12 @@ NexusError *c_package_verify(NexusDataArena *arena, const NexusPath *directory, 
   }
 
   listed = nexus_json_member_get(manifest, C_MEMBER_FILES);
-  fault  = c_manifest_references_check(arena, manifest, listed == NULL ? NULL : listed->keys, listed == NULL ? 0U : listed->count);
+
+  if (trust == NULL) {
+    fault = c_package_local_check(arena, manifest, &files);
+  } else {
+    fault = c_manifest_references_check(arena, manifest, listed == NULL ? NULL : listed->keys, listed == NULL ? 0U : listed->count);
+  }
 
   if (fault != NULL) {
     out_verification->detail = fault;
@@ -233,7 +289,7 @@ NexusError *c_package_verify(NexusDataArena *arena, const NexusPath *directory, 
     return NEXUS_PROGRAM_ERROR_SUCCESS();
   }
 
-  if (has_signature) {
+  if (trust != NULL && has_signature) {
     error = c_files_read(arena, &resolved, C_SIGNATURE_FILE, &signature, &signature_size);
 
     if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
@@ -241,22 +297,24 @@ NexusError *c_package_verify(NexusDataArena *arena, const NexusPath *directory, 
     }
   }
 
-  error = c_trust_signature_check(arena, trust, out_verification->identifier, bytes, size, signature, signature_size, &fault);
+  if (trust != NULL) {
+    error = c_trust_signature_check(arena, trust, out_verification->identifier, bytes, size, signature, signature_size, &fault);
 
-  if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
-    return error;
-  }
+    if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
+      return error;
+    }
 
-  if (fault != NULL) {
-    out_verification->kind   = CIK_UNTRUSTED;
-    out_verification->detail = fault;
+    if (fault != NULL) {
+      out_verification->kind   = CIK_UNTRUSTED;
+      out_verification->detail = fault;
 
-    return NEXUS_PROGRAM_ERROR_SUCCESS();
+      return NEXUS_PROGRAM_ERROR_SUCCESS();
+    }
   }
 
   package                    = c_package_create(arena, manifest);
   package->package.directory = nexus_data_arena_text_copy(arena, resolved.buffer, resolved.path_length);
-  package->package.is_signed = has_signature;
+  package->package.is_signed = trust != NULL && has_signature;
 
   patches              = nexus_json_member_get(manifest, C_MEMBER_PATCHES);
   package->patch_count = patches == NULL ? 0U : patches->count;
@@ -266,7 +324,12 @@ NexusError *c_package_verify(NexusDataArena *arena, const NexusPath *directory, 
     package->patches[i].path = patches->items[i]->text;
   }
 
-  error = c_package_files_verify(arena, &resolved, &files, listed, package, &fault);
+  if (trust == NULL) {
+    error = c_package_local_patches_read(arena, &resolved, package);
+    fault = NULL;
+  } else {
+    error = c_package_files_verify(arena, &resolved, &files, listed, package, &fault);
+  }
 
   if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
     return error;
@@ -404,8 +467,7 @@ static NexusError *c_package_manifest_write(NexusDataArena *arena, ProteusRuntim
   nexus_json_writer_object_begin(&writer);
 
   for (i = 0U; i < files->count; i++) {
-    if (files->items[i].type != NPT_FILE || nexus_strings_string_equals(files->items[i].path, C_MANIFEST_FILE) ||
-        nexus_strings_string_equals(files->items[i].path, C_SIGNATURE_FILE)) {
+    if (!c_package_file_is_content(&files->items[i])) {
       continue;
     }
 
