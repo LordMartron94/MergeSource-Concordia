@@ -336,6 +336,28 @@ static void c_test_session(const CTestHost *host, const NexusPath *root) {
   c_test_run_destroy(&run);
 }
 
+/*
+Summary: a requirement that a forced order runs against does not leave the
+  package out: both plugins start, in the forced order.
+*/
+static void c_test_forced_order(const CTestHost *host, const NexusPath *root) {
+  static const ConcordiaOverride forced    = {COK_ORDER_AFTER, "app", "base"};
+  NexusPath                      directory = c_test_path(root, "forced-order");
+  ConcordiaSession              *session;
+  CTestRun                       run;
+
+  c_test_run_create(host, &run, NULL);
+  c_test_run_package(host, &run, &directory, "app", C_TEST_PLUGIN_APP, C_TEST_REQUIRES("base"));
+  c_test_run_package(host, &run, &directory, "base", C_TEST_PLUGIN_BASE, C_TEST_REQUIRES("app"));
+  concordia_profile_override_add(&run.arena, &run.profile, &forced);
+
+  session = c_test_run_start(&run, NULL);
+  c_test_run_written_expect(&run, "base+ app+ ", __LINE__);
+  C_TEST_REQUIRE(concordia_session_issues_get(session).count == 0U);
+  c_test_succeed(concordia_session_stop(session));
+  c_test_run_destroy(&run);
+}
+
 static int32 c_test_host_greeting_build(void *context) {
   (void)context;
 
@@ -657,6 +679,7 @@ int main(int argc, char **argv) {
   c_test_seal_binary(&host, &root);
   c_test_session(&host, &root);
   c_test_connection(&host, &root);
+  c_test_forced_order(&host, &root);
   c_test_connection_by_name(&host, &root);
   c_test_failure(&host, &root);
   c_test_mismatches(&host, &root);

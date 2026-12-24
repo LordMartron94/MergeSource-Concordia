@@ -307,10 +307,37 @@ static NexusError *c_session_plugin_start(ConcordiaSession *session, uint32 numb
 }
 
 /*
+Summary: TRUE when the plan says that a forced order runs against this
+  requirement of entry number, so what meets it starts later.
+*/
+static boolean c_session_requirement_is_waived(const CSessionEntry *entries, uint32 entry_count, uint32 number, const ConcordiaIssues *planned,
+                                               const char *name) {
+  uint32 i;
+  uint32 other;
+
+  for (i = 0U; i < planned->count; i++) {
+    const ConcordiaIssue *issue = &planned->items[i];
+
+    if (issue->kind != CIK_CYCLE || !issue->is_overridden || !nexus_strings_string_equals(issue->package, entries[number].package->identifier)) {
+      continue;
+    }
+
+    for (other = number + 1U; other < entry_count; other++) {
+      if (nexus_strings_string_equals(entries[other].package->identifier, issue->other) &&
+          c_session_package_is_named(entries[other].package, name)) {
+        return TRUE;
+      }
+    }
+  }
+
+  return FALSE;
+}
+
+/*
 Summary: TRUE when every requirement of entry number loaded. Otherwise the entry
   is left out, which becomes an issue naming the requirement and the root.
 */
-static boolean c_session_requirements_check(ConcordiaSession *session, uint32 number) {
+static boolean c_session_requirements_check(ConcordiaSession *session, uint32 number, const ConcordiaIssues *planned) {
   CSessionEntry   *entry    = &session->entries[number];
   const NexusJson *required = nexus_json_member_get(entry->package->manifest, C_MEMBER_REQUIRES);
   ConcordiaIssue   issue;
@@ -335,7 +362,7 @@ static boolean c_session_requirements_check(ConcordiaSession *session, uint32 nu
       cause      = cause == NULL ? session->entries[other].cause : cause;
     }
 
-    if (has_loaded) {
+    if (has_loaded || (cause == NULL && c_session_requirement_is_waived(session->entries, session->entry_count, number, planned, name))) {
       continue;
     }
 
@@ -400,7 +427,7 @@ NexusError *concordia_session_start(const ConcordiaCatalog *catalog, const Conco
   }
 
   for (i = 0U; i < plan->count; i++) {
-    if (!c_session_requirements_check(session, i) || !session->entries[i].package->has_binary) {
+    if (!c_session_requirements_check(session, i, &plan->issues) || !session->entries[i].package->has_binary) {
       continue;
     }
 
