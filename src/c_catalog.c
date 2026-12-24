@@ -27,8 +27,9 @@ ConcordiaCatalog *concordia_catalog_create(NexusDataArena *arena) {
 }
 
 NexusError *concordia_catalog_package_add(ConcordiaCatalog *catalog, const NexusPath *directory, const ConcordiaTrust *trust) {
-  NexusError   *error;
-  CVerification verification;
+  NexusError    *error;
+  CVerification  verification;
+  ConcordiaIssue issue;
 
   NEXUS_PROGRAM_PRECONDITION(catalog != NULL && directory != NULL && trust != NULL, "concordia_catalog_package_add: NULL argument");
 
@@ -36,6 +37,16 @@ NexusError *concordia_catalog_package_add(ConcordiaCatalog *catalog, const Nexus
 
   if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
     return error;
+  }
+
+  if (verification.package == NULL) {
+    nexus_memory_bytes_clear(&issue, NEXUS_SIZEOF(issue));
+    issue.kind    = verification.kind;
+    issue.package = verification.identifier != NULL ? verification.identifier : c_text_join(catalog->arena, "", directory->buffer, "");
+    issue.detail  = verification.detail;
+    c_list_append(catalog->arena, (void **)&catalog->issues, &catalog->issue_count, &catalog->issue_capacity, &issue, NEXUS_SIZEOF(issue));
+
+    return NEXUS_PROGRAM_ERROR_SUCCESS();
   }
 
   c_list_append(catalog->arena, (void **)&catalog->packages, &catalog->package_count, &catalog->package_capacity, &verification.package,

@@ -4,12 +4,35 @@
 
 #include "../concordia.h"
 
-#define C_MANIFEST_FILE "concordia.json"
+#define C_MANIFEST_FILE  "concordia.json"
+#define C_SIGNATURE_FILE "concordia.sig"
+
+/* A patch file as it was verified, so that the bytes used are those. */
+typedef struct CPatch {
+  const char *path;
+  const char *text; /* a 0 follows its last byte */
+  uint_large  size;
+} CPatch;
 
 /* A verified package. The public part comes first. */
 typedef struct CPackage {
   ConcordiaPackage package;
+
+  CPatch *patches; /* in manifest order */
+  uint32  patch_count;
 } CPackage;
+
+/* One entry of a walked directory. The path comes first, for c_path_compare. */
+typedef struct CFile {
+  const char   *path; /* relative to the directory */
+  NexusPathType type;
+} CFile;
+
+typedef struct CFiles {
+  CFile *items;
+  uint32 count;
+  uint32 capacity;
+} CFiles;
 
 /* What verifying one directory found: a package, or why there is none. */
 typedef struct CVerification {
@@ -28,6 +51,52 @@ extern void c_list_append(NexusDataArena *arena, void **items, uint32 *count, ui
 
 /* Summary: reads "major.minor.patch", each at most 65535 and without a leading zero. */
 extern boolean c_version_parse(const char *text, NexusSemanticVersion *out_version);
+
+/* ---- TEXT ---- */
+
+/* Summary: the three texts as one, in the arena. */
+extern const char *c_text_join(NexusDataArena *arena, const char *before, const char *middle, const char *after);
+
+/*
+Summary: orders elements that begin with a path, or are one, by the path's bytes.
+*/
+static NEXUS_MAYBE_UNUSED int32 c_path_compare(const void *left, const void *right, void *user_data) {
+  const byte *first  = *(const byte *const *)left;
+  const byte *second = *(const byte *const *)right;
+
+  (void)user_data;
+
+  for (;;) {
+    if (*first == '\0' || *first != *second) {
+      break;
+    }
+
+    first++;
+    second++;
+  }
+
+  return (int32)*first - (int32)*second;
+}
+
+/* ---- FILES ---- */
+
+/* Summary: the entries of a directory, sorted by path, links named as links. */
+extern NEXUS_NODISCARD NexusError *c_files_collect(NexusDataArena *arena, const NexusPath *directory, boolean is_recursive, CFiles *out_files);
+
+/*
+Summary: reads a regular file below a resolved directory, following no link.
+  A 0 follows the bytes.
+*/
+extern NEXUS_NODISCARD NexusError *c_files_read(NexusDataArena *arena, const NexusPath *directory, const char *relative, byte **out_bytes,
+                                                uint_large *out_size);
+
+/* ---- MANIFEST ---- */
+
+/* Summary: what is wrong with the form of a parsed manifest, or NULL. */
+extern const char *c_manifest_check(NexusDataArena *arena, const NexusJson *manifest);
+
+/* Summary: NULL when the binary and every patch file the manifest names are among files, else what is wrong. */
+extern const char *c_manifest_references_check(NexusDataArena *arena, const NexusJson *manifest, const char *const *files, uint32 file_count);
 
 /* ---- PACKAGE ---- */
 
