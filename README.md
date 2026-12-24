@@ -7,9 +7,9 @@ application adds packages to a catalog, and Concordia says of each one it
 refuses why.
 
 So far it seals content-only packages, verifies packages into a catalog, plans
-the load order of the enabled ones and words each issue as a sentence. Providers
-and incompatibilities, saved profiles, proposals, starting plugins and patched
-data are declared in `concordia.h` and not built yet.
+the load order of the enabled ones, with provided names and incompatibilities,
+and words each issue as a sentence. Saved profiles, proposals, starting plugins
+and patched data are declared in `concordia.h` and not built yet.
 
 Linux only, with GCC or Clang.
 
@@ -60,7 +60,8 @@ const ConcordiaPlan *plan = concordia_plan_compute(&arena, catalog, &profile);
 ```
 
 `plan->order` holds catalog indices, first to load first, and `plan->issues`
-says why each other enabled package was left out.
+says why each other enabled package was left out. Of two packages that clash, the
+one enabled later is left out, until an enabled package resolves the clash.
 `concordia_plan_packages_example` takes the arguments of the listing example,
 then the identifiers to enable. `concordia.h` describes the package format and
 every function.

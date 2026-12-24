@@ -61,7 +61,8 @@ Summary: adds the packages to a catalog, enables the references and requires the
   plan to read as expected.
 */
 static void c_test_plan(const NexusPath *root, NexusDataArena *arena, const char *name, const CTestPackage *packages, uint32 package_count,
-                        const ConcordiaReference *enabled, uint32 enabled_count, const char *expected, int line) {
+                        const ConcordiaReference *enabled, uint32 enabled_count, const ConcordiaOverride *overrides, uint32 override_count,
+                        const char *expected, int line) {
   static const ConcordiaTrust trust = {NULL, 0U, TRUE};
   ConcordiaProfile            profile;
   ConcordiaCatalog           *catalog;
@@ -85,6 +86,10 @@ static void c_test_plan(const NexusPath *root, NexusDataArena *arena, const char
     concordia_profile_enable(arena, &profile, enabled[i].identifier, enabled[i].version);
   }
 
+  for (i = 0U; i < override_count; i++) {
+    concordia_profile_override_add(arena, &profile, &overrides[i]);
+  }
+
   described = c_test_plan_describe(arena, catalog, concordia_plan_compute(arena, catalog, &profile));
 
   if (!nexus_strings_string_equals(described, expected)) {
@@ -94,7 +99,10 @@ static void c_test_plan(const NexusPath *root, NexusDataArena *arena, const char
 
 #define C_TEST_COUNT(array) ((uint32)(NEXUS_SIZEOF(array) / NEXUS_SIZEOF((array)[0])))
 #define C_TEST_PLAN(name, packages, enabled, expected)                                                                                               \
-  c_test_plan(root, arena, name, packages, C_TEST_COUNT(packages), enabled, C_TEST_COUNT(enabled), expected, __LINE__)
+  c_test_plan(root, arena, name, packages, C_TEST_COUNT(packages), enabled, C_TEST_COUNT(enabled), NULL, 0U, expected, __LINE__)
+#define C_TEST_PLAN_OVERRIDDEN(name, packages, enabled, overrides, expected)                                                                         \
+  c_test_plan(root, arena, name, packages, C_TEST_COUNT(packages), enabled, C_TEST_COUNT(enabled), overrides, C_TEST_COUNT(overrides), expected,     \
+              __LINE__)
 
 /* Summary: a package follows what it requires, ties go by identifier and only enabled packages are planned. */
 static void c_test_order(const NexusPath *root, NexusDataArena *arena) {
@@ -201,6 +209,199 @@ static void c_test_cycles(const NexusPath *root, NexusDataArena *arena) {
   C_TEST_PLAN("refused", refused, only_a, "a@1.0.0\nPackage bad was rejected: unknown member \"colour\".");
 }
 
+/* Summary: a requirement or use of a provided name is met by any provider, and follows every one of them. */
+static void c_test_provided(const NexusPath *root, NexusDataArena *arena) {
+  static const CTestPackage       several[] = {{"a", "1.0.0", "\"requires\":[{\"id\":\"ui\"}]"},
+                                               {"y", "1.0.0", "\"provides\":[{\"name\":\"ui\"}]"},
+                                               {"z", "1.0.0", "\"provides\":[{\"name\":\"ui\",\"exclusive\":false}]"}};
+  static const ConcordiaReference three[]   = {{"a", NULL}, {"z", NULL}, {"y", NULL}};
+  static const CTestPackage       broken[]  = {{"a", "1.0.0", "\"requires\":[{\"id\":\"ui\"}]"},
+                                               {"y", "1.0.0", "\"requires\":[{\"id\":\"gone\"}],\"provides\":[{\"name\":\"ui\"}]"},
+                                               {"z", "1.0.0", "\"provides\":[{\"name\":\"ui\"}]"}};
+  static const ConcordiaReference two[]     = {{"a", NULL}, {"y", NULL}};
+  static const ConcordiaReference only_a[]  = {{"a", NULL}};
+  static const CTestPackage       looped[]  = {{"a", "1.0.0", "\"requires\":[{\"id\":\"ui\"}]"},
+                                               {"b", "1.0.0", "\"requires\":[{\"id\":\"a\"}],\"provides\":[{\"name\":\"ui\"}]"},
+                                               {"z", "1.0.0", "\"provides\":[{\"name\":\"ui\"}]"}};
+  static const ConcordiaReference pair[]    = {{"a", NULL}, {"b", NULL}};
+  static const CTestPackage       ranged[]  = {{"a", "1.0.0", "\"requires\":[{\"id\":\"ui\",\"version\":\"*\"}]"},
+                                               {"b", "1.0.0", "\"uses\":[{\"id\":\"ui\",\"version\":\"^1.0.0\"}]"},
+                                               {"z", "1.0.0", "\"provides\":[{\"name\":\"ui\"}]"}};
+  static const CTestPackage       used[]    = {{"a", "1.0.0", "\"uses\":[{\"id\":\"ui\"}]"}, {"z", "1.0.0", "\"provides\":[{\"name\":\"ui\"}]"}};
+  static const ConcordiaReference a_z[]     = {{"a", NULL}, {"z", NULL}};
+  static const ConcordiaReference a_b_z[]   = {{"a", NULL}, {"b", NULL}, {"z", NULL}};
+
+  C_TEST_PLAN("several", several, three, "y@1.0.0 z@1.0.0 a@1.0.0");
+  C_TEST_PLAN("one_broken", broken, three,
+              "z@1.0.0 a@1.0.0"
+              "\nPackage y requires gone, which is missing.");
+  C_TEST_PLAN("all_broken", broken, two,
+              "\nPackage y requires gone, which is missing."
+              "\nPackage a was left out because y was left out.");
+  C_TEST_PLAN("unprovided", several, only_a, "\nPackage a requires ui, which is missing: it is installed but not enabled.");
+  C_TEST_PLAN("loop_avoided", looped, a_b_z, "z@1.0.0 a@1.0.0 b@1.0.0");
+  C_TEST_PLAN("loop", looped, pair,
+              "\nPackage a is part of a dependency cycle: a, b, a."
+              "\nPackage b is part of a dependency cycle: a, b, a.");
+  C_TEST_PLAN("ranged_name", ranged, a_b_z,
+              "b@1.0.0 z@1.0.0"
+              "\nPackage a requires another version of ui: a provided name takes no version range."
+              "\nPackage b uses ui at a version it does not accept, so it loads without it: a provided name takes no version range.");
+  C_TEST_PLAN("used_name", used, a_z, "z@1.0.0 a@1.0.0");
+}
+
+/* One incompatibility of two parties at any version; the arguments are string literals. */
+#define C_TEST_CLASH(id, version, severity, first, second)                                                                                           \
+  "\"incompatibilities\":[{\"id\":\"" id "\",\"version\":\"" version "\",\"severity\":\"" severity "\",\"reason\":\"r\","                            \
+  "\"parties\":[{\"id\":\"" first "\"},{\"id\":\"" second "\"}]}]"
+
+/* Summary: of the parties to a "breaks" incompatibility the one enabled later is left out; a "warns" one leaves nothing out. */
+static void c_test_incompatible(const NexusPath *root, NexusDataArena *arena) {
+  static const CTestPackage pair[] = {
+      {"a", "1.0.0", ""}, {"b", "1.0.0", C_TEST_CLASH("x", "1.0.0", "breaks", "a", "b")}, {"c", "1.0.0", "\"requires\":[{\"id\":\"a\"}]"}};
+  static const ConcordiaReference b_a[]     = {{"b", NULL}, {"a", NULL}, {"c", NULL}};
+  static const ConcordiaReference a_b[]     = {{"a", NULL}, {"b", NULL}, {"c", NULL}};
+  static const CTestPackage       warned[]  = {{"a", "1.0.0", ""}, {"b", "1.0.0", C_TEST_CLASH("x", "1.0.0", "warns", "a", "b")}};
+  static const ConcordiaReference both[]    = {{"a", NULL}, {"b", NULL}};
+  static const CTestPackage       third[]   = {{"a", "1.0.0", ""},
+                                               {"b", "1.0.0", ""},
+                                               {"b", "2.0.0", ""},
+                                               {"z", "1.0.0",
+                                                "\"incompatibilities\":[{\"id\":\"x\",\"version\":\"1.0.0\",\"severity\":\"breaks\",\"reason\":\"r\","
+                                                "\"parties\":[{\"id\":\"a\"},{\"id\":\"b\",\"version\":\"^2.0.0\"}]}]"}};
+  static const ConcordiaReference newer[]   = {{"a", NULL}, {"b", NULL}, {"z", NULL}};
+  static const ConcordiaReference older[]   = {{"a", NULL}, {"b", "1.0.0"}, {"z", NULL}};
+  static const ConcordiaReference silent[]  = {{"a", NULL}, {"b", NULL}};
+  static const CTestPackage       broken[]  = {{"a", "1.0.0", "\"requires\":[{\"id\":\"gone\"}]"},
+                                               {"b", "1.0.0", C_TEST_CLASH("x", "1.0.0", "breaks", "a", "b")}};
+  static const CTestPackage       chain[]   = {{"a", "1.0.0", C_TEST_CLASH("x", "1.0.0", "breaks", "a", "b")},
+                                               {"b", "1.0.0", C_TEST_CLASH("y", "1.0.0", "breaks", "b", "c")},
+                                               {"c", "1.0.0", ""}};
+  static const ConcordiaReference abc[]     = {{"a", NULL}, {"b", NULL}, {"c", NULL}};
+  static const CTestPackage       revised[] = {{"a", "1.0.0", C_TEST_CLASH("x", "1.0.0", "breaks", "a", "b")},
+                                               {"b", "1.0.0", C_TEST_CLASH("x", "1.1.0", "warns", "a", "b")}};
+
+  C_TEST_PLAN("later_a", pair, b_a,
+              "b@1.0.0"
+              "\nPackage a is incompatible with b (x): r."
+              "\nPackage c was left out because a was left out.");
+  C_TEST_PLAN("later_b", pair, a_b, "a@1.0.0 c@1.0.0\nPackage b is incompatible with a (x): r.");
+  C_TEST_PLAN("warns", warned, both, "a@1.0.0 b@1.0.0\nPackage b is incompatible with a (x): r.");
+  C_TEST_PLAN("third_party", third, newer, "a@1.0.0 z@1.0.0\nPackage b is incompatible with a (x): r.");
+  C_TEST_PLAN("out_of_range", third, older, "a@1.0.0 b@1.0.0 z@1.0.0");
+  C_TEST_PLAN("undeclared", third, silent, "a@1.0.0 b@2.0.0");
+  C_TEST_PLAN("party_left_out", broken, both, "b@1.0.0\nPackage a requires gone, which is missing.");
+  C_TEST_PLAN("chain_of_clashes", chain, abc, "a@1.0.0 c@1.0.0\nPackage b is incompatible with a (x): r.");
+  C_TEST_PLAN("newest_record", revised, both, "a@1.0.0 b@1.0.0\nPackage b is incompatible with a (x): r.");
+}
+
+/*
+Summary: a package that loads and resolves an incompatibility lets every party
+  load, within its version range and until the profile switches it off.
+*/
+static void c_test_resolved(const NexusPath *root, NexusDataArena *arena) {
+  static const CTestPackage       patched[] = {{"a", "1.0.0", ""},
+                                               {"b", "1.0.0", C_TEST_CLASH("x", "1.2.0", "breaks", "a", "b")},
+                                               {"r", "1.0.0", "\"resolves\":[{\"id\":\"x\",\"version\":\"^1.0.0\"}]"},
+                                               {"s", "1.0.0", "\"resolves\":[{\"id\":\"x\"}]"}};
+  static const ConcordiaReference without[] = {{"a", NULL}, {"b", NULL}};
+  static const ConcordiaReference with[]    = {{"a", NULL}, {"b", NULL}, {"r", NULL}};
+  static const ConcordiaReference two[]     = {{"a", NULL}, {"b", NULL}, {"s", NULL}, {"r", NULL}};
+  static const ConcordiaOverride  off[]     = {{COK_IGNORE_RESOLVER, "r", NULL}};
+  static const CTestPackage       stale[]   = {{"a", "1.0.0", ""},
+                                               {"b", "1.0.0", C_TEST_CLASH("x", "2.0.0", "breaks", "a", "b")},
+                                               {"r", "1.0.0", "\"resolves\":[{\"id\":\"x\",\"version\":\"^1.0.0\"}]"}};
+  static const CTestPackage       broken[]  = {{"a", "1.0.0", ""},
+                                               {"b", "1.0.0", C_TEST_CLASH("x", "1.0.0", "breaks", "a", "b")},
+                                               {"r", "1.0.0", "\"requires\":[{\"id\":\"gone\"}],\"resolves\":[{\"id\":\"x\"}]"}};
+  static const CTestPackage       lost[]    = {{"a", "1.0.0", C_TEST_CLASH("y", "1.0.0", "breaks", "a", "r")},
+                                               {"b", "1.0.0", C_TEST_CLASH("x", "1.0.0", "breaks", "a", "b")},
+                                               {"r", "1.0.0", "\"resolves\":[{\"id\":\"x\"}]"}};
+  static const CTestPackage       warned[]  = {
+      {"a", "1.0.0", ""}, {"b", "1.0.0", C_TEST_CLASH("x", "1.0.0", "warns", "a", "b")}, {"r", "1.0.0", "\"resolves\":[{\"id\":\"x\"}]"}};
+
+  C_TEST_PLAN("clashing", patched, without, "a@1.0.0\nPackage b is incompatible with a (x): r.");
+  C_TEST_PLAN("resolved", patched, with, "a@1.0.0 b@1.0.0 r@1.0.0\nPackage b is incompatible with a (x), resolved by r: r.");
+  C_TEST_PLAN("resolved_twice", patched, two, "a@1.0.0 b@1.0.0 r@1.0.0 s@1.0.0\nPackage b is incompatible with a (x), resolved by r: r.");
+  C_TEST_PLAN_OVERRIDDEN("switched_off", patched, with, off, "a@1.0.0 r@1.0.0\nPackage b is incompatible with a (x): r.");
+  C_TEST_PLAN_OVERRIDDEN("another_resolves", patched, two, off,
+                         "a@1.0.0 b@1.0.0 r@1.0.0 s@1.0.0\nPackage b is incompatible with a (x), resolved by s: r.");
+  C_TEST_PLAN("stale_resolver", stale, with, "a@1.0.0 r@1.0.0\nPackage b is incompatible with a (x): r.");
+  C_TEST_PLAN("broken_resolver", broken, with,
+              "a@1.0.0"
+              "\nPackage r requires gone, which is missing."
+              "\nPackage b is incompatible with a (x): r.");
+  C_TEST_PLAN("losing_resolver", lost, with,
+              "a@1.0.0"
+              "\nPackage r is incompatible with a (y): r."
+              "\nPackage b is incompatible with a (x): r.");
+  C_TEST_PLAN("resolved_warning", warned, with, "a@1.0.0 b@1.0.0 r@1.0.0\nPackage b is incompatible with a (x), resolved by r: r.");
+}
+
+/*
+Summary: an exclusive name has one provider: the chosen one, else the one enabled
+  first, and what requires it then waits for the choice.
+*/
+static void c_test_exclusive(const NexusPath *root, NexusDataArena *arena) {
+  static const CTestPackage       rivals[]  = {{"a", "1.0.0", "\"requires\":[{\"id\":\"ui\"}]"},
+                                               {"c", "1.0.0", "\"requires\":[{\"id\":\"a\"}]"},
+                                               {"y", "1.0.0", "\"provides\":[{\"name\":\"ui\",\"exclusive\":true}]"},
+                                               {"z", "1.0.0", "\"provides\":[{\"name\":\"ui\"}]"},
+                                               {"r", "1.0.0", "\"requires\":[{\"id\":\"ui\"}],\"resolves\":[{\"id\":\"ui\"}]"}};
+  static const ConcordiaReference wanted[]  = {{"a", NULL}, {"c", NULL}, {"z", NULL}, {"y", NULL}};
+  static const ConcordiaReference bare[]    = {{"z", NULL}, {"y", NULL}};
+  static const ConcordiaReference one[]     = {{"a", NULL}, {"y", NULL}};
+  static const ConcordiaReference patched[] = {{"a", NULL}, {"z", NULL}, {"y", NULL}, {"r", NULL}};
+  static const ConcordiaOverride  chosen[]  = {{COK_CHOOSE_PROVIDER, "ui", "y"}};
+  static const ConcordiaOverride  unknown[] = {{COK_CHOOSE_PROVIDER, "ui", "c"}};
+  static const CTestPackage       failing[] = {{"a", "1.0.0", "\"requires\":[{\"id\":\"ui\"}]"},
+                                               {"y", "1.0.0", "\"requires\":[{\"id\":\"gone\"}],\"provides\":[{\"name\":\"ui\",\"exclusive\":true}]"},
+                                               {"z", "1.0.0", "\"provides\":[{\"name\":\"ui\"}]"}};
+  static const ConcordiaReference three[]   = {{"a", NULL}, {"y", NULL}, {"z", NULL}};
+  static const CTestPackage       used[]    = {{"a", "1.0.0", "\"uses\":[{\"id\":\"ui\"}]"},
+                                               {"y", "1.0.0", "\"provides\":[{\"name\":\"ui\",\"exclusive\":true}]"},
+                                               {"z", "1.0.0", "\"provides\":[{\"name\":\"ui\"}]"}};
+
+  C_TEST_PLAN("unchosen", rivals, wanted,
+              "z@1.0.0"
+              "\nPackage a requires ui, and no provider is chosen among y, z."
+              "\nPackage y is incompatible with z (ui): only one package may provide ui."
+              "\nPackage c was left out because a was left out.");
+  C_TEST_PLAN("unrequired", rivals, bare, "z@1.0.0\nPackage y is incompatible with z (ui): only one package may provide ui.");
+  C_TEST_PLAN("only_one", rivals, one, "y@1.0.0 a@1.0.0");
+  C_TEST_PLAN_OVERRIDDEN("chosen_provider", rivals, wanted, chosen,
+                         "y@1.0.0 a@1.0.0 c@1.0.0\nPackage z is incompatible with y (ui): only one package may provide ui.");
+  C_TEST_PLAN_OVERRIDDEN("chosen_nonsense", rivals, wanted, unknown,
+                         "z@1.0.0"
+                         "\nPackage a requires ui, and no provider is chosen among y, z."
+                         "\nPackage y is incompatible with z (ui): only one package may provide ui."
+                         "\nPackage c was left out because a was left out.");
+  C_TEST_PLAN("lifted", rivals, patched,
+              "y@1.0.0 z@1.0.0 a@1.0.0 r@1.0.0"
+              "\nPackage y is incompatible with z (ui), resolved by r: only one package may provide ui.");
+  C_TEST_PLAN_OVERRIDDEN("chosen_fails", failing, three, chosen, "z@1.0.0 a@1.0.0\nPackage y requires gone, which is missing.");
+  C_TEST_PLAN("used_exclusive", used, three, "y@1.0.0 a@1.0.0\nPackage z is incompatible with y (ui): only one package may provide ui.");
+}
+
+/* Summary: of an enabled package and an enabled provider of its identifier, the one enabled later is left out. */
+static void c_test_name_taken(const NexusPath *root, NexusDataArena *arena) {
+  static const CTestPackage taken[] = {
+      {"a", "1.0.0", "\"requires\":[{\"id\":\"ui\"}]"}, {"p", "1.0.0", "\"provides\":[{\"name\":\"ui\"}]"}, {"ui", "1.0.0", ""}};
+  static const ConcordiaReference named[]    = {{"a", NULL}, {"ui", NULL}, {"p", NULL}};
+  static const ConcordiaReference provider[] = {{"a", NULL}, {"p", NULL}, {"ui", NULL}};
+  static const ConcordiaReference disabled[] = {{"a", NULL}, {"p", NULL}};
+  static const CTestPackage       itself[]   = {{"a", "1.0.0", "\"provides\":[{\"name\":\"a\"}]"}};
+  static const ConcordiaReference only_a[]   = {{"a", NULL}};
+
+  C_TEST_PLAN("provider_later", taken, named, "ui@1.0.0 a@1.0.0\nPackage p is incompatible with ui: ui is both a package and a provided name.");
+  C_TEST_PLAN("package_later", taken, provider,
+              "p@1.0.0"
+              "\nPackage ui is incompatible with p: ui is both a package and a provided name."
+              "\nPackage a was left out because ui was left out.");
+  C_TEST_PLAN("package_disabled", taken, disabled, "p@1.0.0 a@1.0.0");
+  C_TEST_PLAN("own_name", itself, only_a, "\nPackage a is incompatible with a: a is both a package and a provided name.");
+}
+
 typedef struct CTestRange {
   const char *range;
   const char *version;
@@ -262,7 +463,7 @@ static void c_test_ranges(const NexusPath *root, NexusDataArena *arena) {
     }
 
     (void)nexus_strings_string_format_with_truncation(name, NEXUS_SIZEOF(name), "range%u", i);
-    c_test_plan(root, arena, name, packages, 2U, both, 2U, expected, ranges[i].line);
+    c_test_plan(root, arena, name, packages, 2U, both, 2U, NULL, 0U, expected, ranges[i].line);
   }
 
   for (i = 0U; i < C_TEST_COUNT(malformed) * C_TEST_COUNT(places); i++) {
@@ -272,7 +473,7 @@ static void c_test_ranges(const NexusPath *root, NexusDataArena *arena) {
     packages[0].version    = "1.0.0";
     packages[0].members    = members;
     (void)nexus_strings_string_format_with_truncation(name, NEXUS_SIZEOF(name), "malformed%u", i);
-    c_test_plan(root, arena, name, packages, 1U, both, 0U, "\nPackage a was rejected: \"version\" has the wrong form.", __LINE__);
+    c_test_plan(root, arena, name, packages, 1U, both, 0U, NULL, 0U, "\nPackage a was rejected: \"version\" has the wrong form.", __LINE__);
   }
 }
 
@@ -405,6 +606,127 @@ static void c_test_random_sets(const NexusPath *root, NexusDataArena *arena) {
   }
 }
 
+/*
+Summary: random sets that require provided names and break one another give the
+  same plan in any order of adding and enabling. No two parties to a clash load,
+  an exclusive name has one provider and a requirement of a name follows one.
+*/
+static void c_test_random_clashes(const NexusPath *root, NexusDataArena *arena) {
+  static const char *const    names[C_TEST_SET_SIZE] = {"a", "b", "c", "d", "e", "f", "g"};
+  static const ConcordiaTrust trust                  = {NULL, 0U, TRUE};
+  NexusRandomGenerator        generator;
+  NexusStringBuilder          builder;
+  NexusPath                   directories[C_TEST_SET_SIZE];
+  NexusPath                   set_directory;
+  char                        name[32];
+  CTestPackage                package;
+
+  ConcordiaProfile     profile;
+  ConcordiaCatalog    *catalog;
+  const ConcordiaPlan *plan;
+  const char          *first = NULL;
+  const char          *described;
+
+  uint32  order[C_TEST_SET_SIZE];
+  uint32  enabled_order[C_TEST_SET_SIZE];
+  uint32  position[C_TEST_SET_SIZE];
+  uint32  rival[C_TEST_SET_SIZE];
+  boolean is_provider[C_TEST_SET_SIZE];
+  boolean is_requirer[C_TEST_SET_SIZE];
+
+  uint32 set;
+  uint32 turn;
+  uint32 providers;
+  uint32 earlier;
+  uint32 i;
+  uint32 j;
+
+  nexus_random_generator_initialize_pcg32(&generator, C_TEST_SEED, 2U);
+
+  for (set = 0U; set < C_TEST_SETS; set++) {
+    (void)nexus_strings_string_format_with_truncation(name, NEXUS_SIZEOF(name), "clashes%u", set);
+    set_directory = c_test_path(root, name);
+    c_test_succeed(nexus_filesystem_directory_create(&set_directory));
+
+    for (i = 0U; i < C_TEST_SET_SIZE; i++) {
+      is_provider[i] = c_test_random(&generator, 3U) == 0U;
+      is_requirer[i] = !is_provider[i] && c_test_random(&generator, 3U) == 0U;
+      rival[i]       = (i + 1U + c_test_random(&generator, C_TEST_SET_SIZE - 1U)) % C_TEST_SET_SIZE;
+      builder        = nexus_strings_string_builder_create_growable(0U);
+      c_test_succeed(nexus_strings_string_builder_append_formatted(
+          &builder,
+          "\"incompatibilities\":[{\"id\":\"%s\",\"version\":\"1.0.0\",\"severity\":\"breaks\",\"reason\":\"r\","
+          "\"parties\":[{\"id\":\"%s\"},{\"id\":\"%s\"}]}]",
+          names[i], names[i], names[rival[i]]));
+
+      if (is_provider[i]) {
+        c_test_succeed(nexus_strings_string_builder_append(&builder, ",\"provides\":[{\"name\":\"ui\",\"exclusive\":true}]"));
+      }
+
+      if (is_requirer[i]) {
+        c_test_succeed(nexus_strings_string_builder_append(&builder, ",\"requires\":[{\"id\":\"ui\"}]"));
+      }
+
+      package.identifier = names[i];
+      package.version    = "1.0.0";
+      package.members    = nexus_strings_string_builder_string_get(&builder);
+      directories[i]     = c_test_package_write(&set_directory, &package);
+      nexus_strings_string_builder_destroy(&builder);
+    }
+
+    /* The order of enabling decides who loses, so it stays; the order of adding does not. */
+    c_test_shuffle(&generator, enabled_order, C_TEST_SET_SIZE);
+
+    for (turn = 0U; turn < C_TEST_ORDERS; turn++) {
+      catalog = concordia_catalog_create(arena);
+      nexus_memory_bytes_clear(&profile, NEXUS_SIZEOF(profile));
+      c_test_shuffle(&generator, order, C_TEST_SET_SIZE);
+
+      for (i = 0U; i < C_TEST_SET_SIZE; i++) {
+        c_test_succeed(concordia_catalog_package_add(catalog, &directories[order[i]], &trust));
+      }
+
+      for (i = 0U; i < C_TEST_SET_SIZE; i++) {
+        concordia_profile_enable(arena, &profile, names[enabled_order[i]], NULL);
+        position[i] = C_TEST_SET_SIZE;
+      }
+
+      plan      = concordia_plan_compute(arena, catalog, &profile);
+      described = c_test_plan_describe(arena, catalog, plan);
+
+      if (turn == 0U) {
+        first = described;
+      } else if (!nexus_strings_string_equals(described, first)) {
+        c_test_failure_report(__FILE__, __LINE__, described);
+      }
+
+      for (i = 0U; i < plan->count; i++) {
+        position[concordia_catalog_package_get(catalog, plan->order[i])->identifier[0] - 'a'] = i;
+      }
+
+      providers = 0U;
+      earlier   = C_TEST_SET_SIZE;
+
+      for (i = 0U; i < C_TEST_SET_SIZE; i++) {
+        C_TEST_REQUIRE(position[i] == C_TEST_SET_SIZE || position[rival[i]] == C_TEST_SET_SIZE);
+
+        if (is_provider[i] && position[i] != C_TEST_SET_SIZE) {
+          providers++;
+          earlier = position[i];
+        }
+      }
+
+      C_TEST_REQUIRE(providers <= 1U);
+
+      for (j = 0U; j < C_TEST_SET_SIZE; j++) {
+        if (is_requirer[j] && position[j] != C_TEST_SET_SIZE) {
+          C_TEST_REQUIRE(earlier < position[j]);
+        }
+      }
+    }
+  }
+}
+
 int main(void) {
   NexusDataArena arena;
   NexusPath      root;
@@ -417,8 +739,14 @@ int main(void) {
   c_test_wrong_version(&root, &arena);
   c_test_preferences(&root, &arena);
   c_test_cycles(&root, &arena);
+  c_test_provided(&root, &arena);
+  c_test_incompatible(&root, &arena);
+  c_test_resolved(&root, &arena);
+  c_test_exclusive(&root, &arena);
+  c_test_name_taken(&root, &arena);
   c_test_ranges(&root, &arena);
   c_test_random_sets(&root, &arena);
+  c_test_random_clashes(&root, &arena);
 
   c_test_succeed(nexus_filesystem_directory_delete(&root, TRUE));
   nexus_data_arena_release(&arena);
