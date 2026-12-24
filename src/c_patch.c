@@ -211,8 +211,8 @@ static NexusError *c_patch_file_build(NexusDataArena *arena, const NexusPath *pa
   return NEXUS_PROGRAM_ERROR_SUCCESS();
 }
 
-NexusError *concordia_patch_append(const NexusPath *patch_file, ConcordiaOperation operation, const char *type, const char *record,
-                                   const char *field, const NexusJson *value) {
+NexusError *concordia_patch_append(const NexusPath *patch_file, ConcordiaOperation operation, const char *type, const char *record, const char *field,
+                                   const NexusJson *value) {
   NexusDataArena     arena;
   NexusStringBuilder builder;
   CPatchOperation    appended;

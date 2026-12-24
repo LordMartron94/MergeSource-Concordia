@@ -574,8 +574,8 @@ static void c_test_patched_package(const CTestHost *host, CTestRun *run, const N
   NexusPath directory = c_test_path(root, identifier);
   char      text[256];
 
-  (void)nexus_strings_string_format_with_truncation(
-      text, NEXUS_SIZEOF(text), "[{\"op\":\"add-record\",\"type\":\"mod\",\"record\":\"%s\",\"value\":{}}]", identifier);
+  (void)nexus_strings_string_format_with_truncation(text, NEXUS_SIZEOF(text),
+                                                    "[{\"op\":\"add-record\",\"type\":\"mod\",\"record\":\"%s\",\"value\":{}}]", identifier);
   c_test_file_write(&directory, "p.json", text);
   (void)nexus_strings_string_format_with_truncation(text, NEXUS_SIZEOF(text), ",\"patches\":[\"p.json\"]%s", members);
   c_test_run_package(host, run, root, identifier, plugin, text);

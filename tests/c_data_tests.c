@@ -82,16 +82,16 @@ static void c_test_add_record(NexusDataArena *arena) {
 
 #define C_TEST_FIELD(op, record, field, value)                                                                                                       \
   "{\"op\":\"" op "\",\"type\":\"weapon\",\"record\":\"" record "\",\"field\":\"" field "\",\"value\":" value "}"
-#define C_TEST_REMOVE(record, field)  "{\"op\":\"remove\",\"type\":\"weapon\",\"record\":\"" record "\",\"field\":\"" field "\"}"
-#define C_TEST_REMOVE_RECORD(record)  "{\"op\":\"remove-record\",\"type\":\"weapon\",\"record\":\"" record "\"}"
-#define C_TEST_SWORD(value)           C_TEST_ADD_RECORD("weapon", "sword", value)
+#define C_TEST_REMOVE(record, field) "{\"op\":\"remove\",\"type\":\"weapon\",\"record\":\"" record "\",\"field\":\"" field "\"}"
+#define C_TEST_REMOVE_RECORD(record) "{\"op\":\"remove-record\",\"type\":\"weapon\",\"record\":\"" record "\"}"
+#define C_TEST_SWORD(value)          C_TEST_ADD_RECORD("weapon", "sword", value)
 
 /* Summary: each field operation, applied in plan order. */
 static void c_test_field_operations(NexusDataArena *arena) {
   static const CTestMod mods[] = {
       {"a", "[" C_TEST_SWORD("{\"damage\":10,\"name\":\"Iron\",\"cost\":5}") "," C_TEST_ADD_RECORD("weapon", "stick", "{}") "]"},
-      {"b", "[" C_TEST_FIELD("add", "sword", "damage", "5") "," C_TEST_FIELD("set", "sword", "name", "\"Steel\"") ","
-                C_TEST_FIELD("set", "sword", "reach", "[1,2]") "]"},
+      {"b", "[" C_TEST_FIELD("add", "sword", "damage", "5") "," C_TEST_FIELD("set", "sword", "name",
+                                                                             "\"Steel\"") "," C_TEST_FIELD("set", "sword", "reach", "[1,2]") "]"},
       {"c", "[" C_TEST_FIELD("multiply", "sword", "damage", "3") "," C_TEST_REMOVE("sword", "cost") "," C_TEST_REMOVE_RECORD("stick") "]"}};
 
   const ConcordiaData *data = c_test_data_compute(arena, mods, 3U);
@@ -105,12 +105,12 @@ static void c_test_field_operations(NexusDataArena *arena) {
 /* Summary: two whole numbers stay exact; a fraction or an exponent gives a double, which stays one. */
 static void c_test_numbers(NexusDataArena *arena) {
   static const CTestMod mods[] = {
-      {"a", "[" C_TEST_SWORD("{\"exact\":9007199254740993,\"large\":3000000000,\"real\":1.5,\"whole\":2.5,\"exponent\":1e3}") ","
-                C_TEST_FIELD("add", "sword", "exact", "2") "," C_TEST_FIELD("multiply", "sword", "large", "-3000000000") ","
-                C_TEST_FIELD("add", "sword", "real", "1") "," C_TEST_FIELD("multiply", "sword", "whole", "4") ","
-                C_TEST_FIELD("add", "sword", "exponent", "1") "]"}};
+      {"a", "[" C_TEST_SWORD("{\"exact\":9007199254740993,\"large\":3000000000,\"real\":1.5,\"whole\":2.5,\"exponent\":1e3}") "]"},
+      {"b", "[" C_TEST_FIELD("add", "sword", "exact", "2") "," C_TEST_FIELD("multiply", "sword", "large",
+                                                                            "-3000000000") "," C_TEST_FIELD("add", "sword", "real", "1") "]"},
+      {"c", "[" C_TEST_FIELD("multiply", "sword", "whole", "4") "," C_TEST_FIELD("add", "sword", "exponent", "1") "]"}};
 
-  const ConcordiaData *data = c_test_data_compute(arena, mods, 1U);
+  const ConcordiaData *data = c_test_data_compute(arena, mods, 3U);
 
   C_TEST_REQUIRE(concordia_data_issues_get(data).count == 0U);
   c_test_value_expect(concordia_data_field_get(data, "weapon", "sword", "exact"), "9007199254740995", __LINE__);
@@ -187,12 +187,12 @@ static void c_test_history(NexusDataArena *arena) {
 
 /* Summary: a set that discards another package's set warns with both names. */
 static void c_test_set_twice(NexusDataArena *arena) {
-  static const CTestMod mods[] = {
-      {"a", "[" C_TEST_SWORD("{\"damage\":10}") "," C_TEST_FIELD("set", "sword", "damage", "11") "," C_TEST_FIELD("set", "sword", "damage", "12") "]"},
-      {"b", "[" C_TEST_FIELD("add", "sword", "damage", "1") "," C_TEST_FIELD("set", "sword", "damage", "20") "]"},
-      {"c", "[" C_TEST_FIELD("set", "sword", "damage", "30") "]"},
-      /* What a removal discarded is not set twice. */
-      {"d", "[" C_TEST_REMOVE("sword", "damage") "," C_TEST_FIELD("set", "sword", "damage", "40") "]"}};
+  static const CTestMod mods[] = {{"a", "[" C_TEST_SWORD("{\"damage\":10}") "," C_TEST_FIELD("set", "sword", "damage", "11") "," C_TEST_FIELD(
+                                            "set", "sword", "damage", "12") "]"},
+                                  {"b", "[" C_TEST_FIELD("add", "sword", "damage", "1") "," C_TEST_FIELD("set", "sword", "damage", "20") "]"},
+                                  {"c", "[" C_TEST_FIELD("set", "sword", "damage", "30") "]"},
+                                  /* What a removal discarded is not set twice. */
+                                  {"d", "[" C_TEST_REMOVE("sword", "damage") "," C_TEST_FIELD("set", "sword", "damage", "40") "]"}};
 
   const ConcordiaData *data   = c_test_data_compute(arena, mods, 4U);
   ConcordiaIssues      issues = concordia_data_issues_get(data);
@@ -223,8 +223,7 @@ typedef struct CTestInvalid {
 
 /* Summary: an invalid operation is reported and skipped, and the operations around it apply. */
 static void c_test_invalid_operations(NexusDataArena *arena) {
-  static const char base[] = "[" C_TEST_SWORD(
-      "{\"damage\":10,\"name\":\"Iron\",\"large\":9223372036854775807,\"huge\":1e308}") "]";
+  static const char         base[]  = "[" C_TEST_SWORD("{\"damage\":10,\"name\":\"Iron\",\"large\":9223372036854775807,\"huge\":1e308}") "]";
   static const CTestInvalid cases[] = {
       {"1", "not an object", __LINE__},
       {"{\"op\":\"set\",\"colour\":1}", "unknown member \"colour\"", __LINE__},

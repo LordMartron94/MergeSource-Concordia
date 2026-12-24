@@ -12,16 +12,16 @@
 /* Between the type, record and field of an issue's detail. */
 #define C_DATA_SEPARATOR "/"
 
-#define C_FAULT_NOT_JSON       "not valid JSON ("
-#define C_FAULT_NOT_JSON_END   ")"
-#define C_FAULT_NOT_ARRAY      "not an array of operations"
-#define C_FAULT_RECORD_THERE   "there is such a record already"
-#define C_FAULT_NO_RECORD      "there is no such record"
-#define C_FAULT_NO_FIELD       "there is no such field"
-#define C_FAULT_NOT_NUMBER     "the field is not a number"
-#define C_FAULT_OVERFLOW       "the result does not fit a number"
-#define C_DETAIL_FILE          "%s: "
-#define C_DETAIL_OPERATION     "operation %u: "
+#define C_FAULT_NOT_JSON     "not valid JSON ("
+#define C_FAULT_NOT_JSON_END ")"
+#define C_FAULT_NOT_ARRAY    "not an array of operations"
+#define C_FAULT_RECORD_THERE "there is such a record already"
+#define C_FAULT_NO_RECORD    "there is no such record"
+#define C_FAULT_NO_FIELD     "there is no such field"
+#define C_FAULT_NOT_NUMBER   "the field is not a number"
+#define C_FAULT_OVERFLOW     "the result does not fit a number"
+#define C_DETAIL_FILE        "%s: "
+#define C_DETAIL_OPERATION   "operation %u: "
 
 /* One field a patch touched. Absent after its removal; its steps stay. */
 typedef struct CDataField {
@@ -87,7 +87,7 @@ static void *c_data_named_find(void *items, uint32 count, uint_large element_siz
 
   view = nexus_data_array_view_create(items, element_size, count);
 
-  if (!nexus_data_array_binary_search(&view, &name, c_path_compare, NULL, out_index)) {
+  if (!nexus_data_array_binary_search(&view, (const void *)&name, c_path_compare, NULL, out_index)) {
     return NULL;
   }
 
@@ -138,11 +138,11 @@ static CDataRecord *c_data_record_get(ConcordiaData *data, const char *type_name
   new_type.name   = type_name;
   new_record.name = record_name;
 
-  type = (CDataType *)c_data_named_get(data->arena, (void **)&data->types, &data->type_count, &data->type_capacity, NEXUS_SIZEOF(new_type),
-                                       &new_type);
+  type =
+      (CDataType *)c_data_named_get(data->arena, (void **)&data->types, &data->type_count, &data->type_capacity, NEXUS_SIZEOF(new_type), &new_type);
 
-  return (CDataRecord *)c_data_named_get(data->arena, (void **)&type->records, &type->record_count, &type->record_capacity,
-                                         NEXUS_SIZEOF(new_record), &new_record);
+  return (CDataRecord *)c_data_named_get(data->arena, (void **)&type->records, &type->record_count, &type->record_capacity, NEXUS_SIZEOF(new_record),
+                                         &new_record);
 }
 
 static CDataField *c_data_field_find(const CDataRecord *record, const char *name) {
@@ -407,8 +407,8 @@ static void c_data_patch_report(ConcordiaData *data, const char *package, const 
     NEXUS_PROGRAM_PANIC_ERROR(error);
   }
 
-  detail = nexus_data_arena_text_copy(data->arena, nexus_strings_string_builder_string_get(&builder),
-                                      nexus_strings_string_builder_length_get(&builder));
+  detail =
+      nexus_data_arena_text_copy(data->arena, nexus_strings_string_builder_string_get(&builder), nexus_strings_string_builder_length_get(&builder));
   nexus_strings_string_builder_destroy(&builder);
   c_data_issue_add(data, CIK_INVALID_PATCH, package, NULL, detail);
 }
@@ -476,7 +476,8 @@ static const NexusJson *c_data_record_build(ConcordiaData *data, const CDataReco
   error = nexus_json_writer_finish(&writer);
 
   if (error->code == GLOBAL_NEXUS_ERROR_SUCCESS) {
-    error = nexus_json_parse(data->arena, nexus_strings_string_builder_string_get(&builder), nexus_strings_string_builder_length_get(&builder), &value);
+    error =
+        nexus_json_parse(data->arena, nexus_strings_string_builder_string_get(&builder), nexus_strings_string_builder_length_get(&builder), &value);
   }
 
   /* Every value came from a patch file, no deeper than a record holds it. */
@@ -604,9 +605,21 @@ const NexusJson *concordia_data_record_get(const ConcordiaData *data, const char
 }
 
 const NexusJson *concordia_data_field_get(const ConcordiaData *data, const char *type, const char *record, const char *field) {
-  NEXUS_PROGRAM_PRECONDITION(field != NULL, "concordia_data_field_get: NULL field");
+  const CDataRecord *found_record;
+  const CDataField  *found;
 
-  return nexus_json_member_get(concordia_data_record_get(data, type, record), field);
+  NEXUS_PROGRAM_PRECONDITION(data != NULL && type != NULL && record != NULL && field != NULL, "concordia_data_field_get: NULL argument");
+
+  found_record = c_data_record_find(data, type, record);
+
+  /* A removed record's fields are absent too. */
+  if (found_record == NULL) {
+    return NULL;
+  }
+
+  found = c_data_field_find(found_record, field);
+
+  return found == NULL ? NULL : found->value;
 }
 
 const ConcordiaStep *concordia_data_history_get(const ConcordiaData *data, const char *type, const char *record, const char *field,
