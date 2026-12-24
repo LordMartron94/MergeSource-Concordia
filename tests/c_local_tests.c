@@ -195,6 +195,121 @@ static void c_test_local_create(const NexusPath *root, NexusDataArena *arena) {
   C_TEST_REQUIRE(!is_present);
 }
 
+/* Summary: writes a manifest of identifier and name below root's directory_name. */
+static NexusPath c_test_manifest_write(const NexusPath *root, const char *directory_name, const char *identifier, const char *name) {
+  char      manifest[256];
+  NexusPath directory = c_test_path(root, directory_name);
+
+  (void)nexus_strings_string_format_with_truncation(manifest, NEXUS_SIZEOF(manifest),
+                                                    "{\"concordia\":1,\"id\":\"%s\",\"name\":\"%s\",\"version\":\"1.0.0\"}", identifier, name);
+  c_test_file_write(&directory, "concordia.json", manifest);
+
+  return directory;
+}
+
+/* Summary: TRUE when the newest package of identifier has this name. */
+static boolean c_test_is_named(const ConcordiaCatalog *catalog, const char *identifier, const char *name) {
+  const ConcordiaPackage *package = concordia_catalog_package_find(catalog, identifier, NULL);
+
+  return package != NULL && nexus_strings_string_equals(package->name, name);
+}
+
+/* Summary: a changed file has no effect until a reload, and a reload that refuses the package can be repeated. */
+static void c_test_reload(const NexusPath *root, NexusDataArena *arena) {
+  ConcordiaCatalog       *catalog;
+  const ConcordiaPackage *before;
+  ConcordiaIssues         issues;
+  NexusPath               local;
+  NexusPath               directory;
+
+  local = c_test_path(root, "reload");
+  (void)c_test_manifest_write(&local, "a", "first", "Old");
+  (void)c_test_manifest_write(&local, "b", "second", "Kept");
+  c_test_file_write(&local, "c/concordia.json", "{");
+  catalog = concordia_catalog_create(arena);
+  c_test_succeed(concordia_catalog_local_add(catalog, &local));
+  before = concordia_catalog_package_find(catalog, "first", NULL);
+
+  (void)c_test_manifest_write(&local, "a", "first", "New");
+  C_TEST_REQUIRE(c_test_is_named(catalog, "first", "Old"));
+  c_test_succeed(concordia_catalog_package_reload(catalog, "first"));
+  C_TEST_REQUIRE(c_test_is_named(catalog, "first", "New"));
+  C_TEST_REQUIRE(before != NULL && nexus_strings_string_equals(before->name, "Old"));
+  C_TEST_REQUIRE(concordia_catalog_package_count(catalog) == 2U);
+  C_TEST_REQUIRE(nexus_strings_string_equals(concordia_catalog_package_get(catalog, 0U)->identifier, "first"));
+  C_TEST_REQUIRE(concordia_catalog_issues_get(catalog).count == 1U);
+
+  c_test_file_write(&local, "a/concordia.json", "{}");
+  c_test_succeed(concordia_catalog_package_reload(catalog, "first"));
+  issues = concordia_catalog_issues_get(catalog);
+  C_TEST_REQUIRE(concordia_catalog_package_count(catalog) == 1U);
+  C_TEST_REQUIRE(issues.count == 2U && nexus_strings_string_equals(issues.items[0].package, "first"));
+
+  /* The list handed out stays, and the refusal goes once the package holds again. */
+  (void)c_test_manifest_write(&local, "a", "first", "Back");
+  c_test_succeed(concordia_catalog_package_reload(catalog, "first"));
+  C_TEST_REQUIRE(c_test_is_named(catalog, "first", "Back"));
+  C_TEST_REQUIRE(concordia_catalog_issues_get(catalog).count == 1U);
+  C_TEST_REQUIRE(issues.count == 2U && nexus_strings_string_equals(issues.items[0].package, "first"));
+
+  /* A directory without an identifier is reloaded by what its issue calls it. */
+  directory = c_test_manifest_write(&local, "c", "third", "Third");
+  c_test_succeed(concordia_catalog_package_reload(catalog, concordia_catalog_issues_get(catalog).items[0].package));
+  C_TEST_REQUIRE(c_test_is_named(catalog, "third", "Third"));
+  C_TEST_REQUIRE(concordia_catalog_issues_get(catalog).count == 0U);
+
+  /* An error leaves the catalog as it was. */
+  c_test_succeed(nexus_filesystem_directory_delete(&directory, TRUE));
+  C_TEST_REQUIRE(concordia_catalog_package_reload(catalog, "third")->code != GLOBAL_NEXUS_ERROR_SUCCESS);
+  C_TEST_REQUIRE(c_test_is_named(catalog, "third", "Third"));
+  C_TEST_REQUIRE(concordia_catalog_package_reload(catalog, "none")->code == GLOBAL_NEXUS_JSON_ERROR_REFUSED);
+
+  c_test_succeed(concordia_catalog_memory_add(catalog, "{" C_TEST_HEAD "}", NULL));
+  c_test_succeed(concordia_catalog_package_reload(catalog, "base"));
+  C_TEST_REQUIRE(c_test_is_named(catalog, "base", "Base"));
+}
+
+/* Summary: a sealed package is verified again under the trust it was added with, and another copy takes over from a refused one. */
+static void c_test_reload_sealed(const NexusPath *root, NexusDataArena *arena) {
+  static const byte seed[NEXUS_SIGNATURE_ED25519_PRIVATE_KEY_SIZE] = {1U};
+  ConcordiaSigner   signer;
+  ConcordiaTrust    trust = {NULL, 1U, FALSE};
+  ConcordiaCatalog *catalog;
+  NexusPath         first;
+  NexusPath         second;
+  char              identifiers[] = "sealed";
+
+  signer.identifiers = identifiers;
+  c_test_succeed(nexus_signature_ed25519_public_key_get(seed, signer.public_key));
+  trust.signers = &signer;
+  first         = c_test_manifest_write(root, "sealed_first", "sealed", "First");
+  second        = c_test_manifest_write(root, "sealed_second", "sealed", "Second");
+  c_test_succeed(concordia_package_seal(NULL, &first, seed));
+  c_test_succeed(concordia_package_seal(NULL, &second, seed));
+
+  catalog = concordia_catalog_create(arena);
+  c_test_succeed(concordia_catalog_package_add(catalog, &first, &trust));
+  c_test_succeed(concordia_catalog_package_add(catalog, &second, &trust));
+  /* The trust was copied, so what the caller does with it afterwards does not count. */
+  nexus_memory_object_clear(signer);
+  identifiers[0] = 'x';
+
+  c_test_succeed(concordia_catalog_package_reload(catalog, "sealed"));
+  C_TEST_REQUIRE(c_test_is_named(catalog, "sealed", "First"));
+  C_TEST_REQUIRE(concordia_catalog_issues_get(catalog).count == 1U);
+
+  /* Changed without sealing, the first copy is refused and the second takes over. */
+  (void)c_test_manifest_write(root, "sealed_first", "sealed", "Edited");
+  c_test_succeed(concordia_catalog_package_reload(catalog, "sealed"));
+  C_TEST_REQUIRE(c_test_is_named(catalog, "sealed", "Second"));
+  C_TEST_REQUIRE(concordia_catalog_issues_get(catalog).count == 1U);
+  C_TEST_REQUIRE(concordia_catalog_issues_get(catalog).items[0].kind == CIK_UNTRUSTED);
+
+  c_test_succeed(concordia_package_seal(NULL, &first, seed));
+  c_test_succeed(concordia_catalog_package_reload(catalog, "sealed"));
+  C_TEST_REQUIRE(c_test_is_named(catalog, "sealed", "Edited"));
+}
+
 int main(void) {
   NexusDataArena arena;
   NexusPath      root;
@@ -206,6 +321,8 @@ int main(void) {
   c_test_memory_refused(&arena);
   c_test_local_add(&root, &arena);
   c_test_local_create(&root, &arena);
+  c_test_reload(&root, &arena);
+  c_test_reload_sealed(&root, &arena);
 
   c_test_succeed(nexus_filesystem_directory_delete(&root, TRUE));
   nexus_data_arena_release(&arena);

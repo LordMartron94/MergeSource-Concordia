@@ -8,10 +8,24 @@
 #define C_CATALOG_IGNORED " is ignored and the copy in "
 #define C_CATALOG_KEPT    " is kept"
 #define C_CATALOG_MEMORY  "memory"
+#define C_CATALOG_UNKNOWN "the catalog has no package '%s' to reload"
+
+/* One added package as it was last read, which a reload reads again. */
+typedef struct CSource {
+  const char           *directory; /* resolved; NULL for a package from memory */
+  const ConcordiaTrust *trust;     /* the catalog's copy; NULL for a local or memory package */
+  const char           *name;      /* the identifier, else what its issue calls it */
+  CVerification         found;
+} CSource;
 
 struct ConcordiaCatalog {
   NexusDataArena *arena;
 
+  CSource *sources; /* in the order of adding */
+  uint32   source_count;
+  uint32   source_capacity;
+
+  /* Both follow from the sources. */
   CPackage **packages;
   uint32     package_count;
   uint32     package_capacity;
@@ -71,6 +85,29 @@ static void c_catalog_admit(ConcordiaCatalog *catalog, const CVerification *veri
                 (const void *)&verification->package, NEXUS_SIZEOF(CPackage *));
 }
 
+/* Summary: keeps a source and adds what it found. */
+static void c_catalog_source_add(ConcordiaCatalog *catalog, const CSource *source) {
+  c_list_append(catalog->arena, (void **)&catalog->sources, &catalog->source_count, &catalog->source_capacity, source, NEXUS_SIZEOF(*source));
+  c_catalog_admit(catalog, &source->found, source->name);
+}
+
+/* Summary: a copy of the trust, which outlives the caller's. */
+static const ConcordiaTrust *c_catalog_trust_copy(NexusDataArena *arena, const ConcordiaTrust *trust) {
+  ConcordiaTrust  *copy    = (ConcordiaTrust *)nexus_data_arena_allocate(arena, NEXUS_SIZEOF(*copy));
+  ConcordiaSigner *signers = (ConcordiaSigner *)nexus_data_arena_allocate(arena, (uint_large)trust->signer_count * NEXUS_SIZEOF(*signers));
+  uint32           i;
+
+  for (i = 0U; i < trust->signer_count; i++) {
+    signers[i]             = trust->signers[i];
+    signers[i].identifiers = c_text_join(arena, "", trust->signers[i].identifiers, "");
+  }
+
+  *copy         = *trust;
+  copy->signers = signers;
+
+  return copy;
+}
+
 ConcordiaCatalog *concordia_catalog_create(NexusDataArena *arena) {
   ConcordiaCatalog *catalog;
 
@@ -84,17 +121,24 @@ ConcordiaCatalog *concordia_catalog_create(NexusDataArena *arena) {
 
 /* Summary: verifies one directory and adds what is found; a NULL trust reads it as a local package. */
 static NexusError *c_catalog_verify_admit(ConcordiaCatalog *catalog, const NexusPath *directory, const ConcordiaTrust *trust) {
-  NexusError   *error;
-  CVerification verification;
+  NexusError *error;
+  NexusPath   resolved;
+  CSource     source;
 
-  error = c_package_verify(catalog->arena, directory, trust, &verification);
+  error = nexus_filesystem_path_resolve(directory, &resolved);
+
+  if (error->code == GLOBAL_NEXUS_ERROR_SUCCESS) {
+    error = c_package_verify(catalog->arena, &resolved, trust, &source.found);
+  }
 
   if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
     return error;
   }
 
-  c_catalog_admit(catalog, &verification,
-                  verification.identifier != NULL ? verification.identifier : c_text_join(catalog->arena, "", directory->buffer, ""));
+  source.directory = c_text_join(catalog->arena, "", resolved.buffer, "");
+  source.trust     = trust;
+  source.name      = source.found.identifier != NULL ? source.found.identifier : c_text_join(catalog->arena, "", directory->buffer, "");
+  c_catalog_source_add(catalog, &source);
 
   return NEXUS_PROGRAM_ERROR_SUCCESS();
 }
@@ -139,14 +183,14 @@ NexusError *concordia_catalog_package_add(ConcordiaCatalog *catalog, const Nexus
   NEXUS_PROGRAM_PRECONDITION(catalog != NULL && directory != NULL, "concordia_catalog_package_add: NULL argument");
   c_catalog_trust_check(trust);
 
-  return c_catalog_verify_admit(catalog, directory, trust);
+  return c_catalog_verify_admit(catalog, directory, c_catalog_trust_copy(catalog->arena, trust));
 }
 
 NexusError *concordia_catalog_directory_add(ConcordiaCatalog *catalog, const NexusPath *directory, const ConcordiaTrust *trust) {
   NEXUS_PROGRAM_PRECONDITION(catalog != NULL && directory != NULL, "concordia_catalog_directory_add: NULL argument");
   c_catalog_trust_check(trust);
 
-  return c_catalog_subdirectories_admit(catalog, directory, trust);
+  return c_catalog_subdirectories_admit(catalog, directory, c_catalog_trust_copy(catalog->arena, trust));
 }
 
 NexusError *concordia_catalog_local_add(ConcordiaCatalog *catalog, const NexusPath *directory) {
@@ -156,12 +200,78 @@ NexusError *concordia_catalog_local_add(ConcordiaCatalog *catalog, const NexusPa
 }
 
 NexusError *concordia_catalog_memory_add(ConcordiaCatalog *catalog, const char *manifest_json, const char *patches_json) {
-  CVerification verification;
+  CSource source;
 
   NEXUS_PROGRAM_PRECONDITION(catalog != NULL && manifest_json != NULL, "concordia_catalog_memory_add: NULL argument");
 
-  c_package_memory_verify(catalog->arena, manifest_json, patches_json, &verification);
-  c_catalog_admit(catalog, &verification, verification.identifier != NULL ? verification.identifier : C_CATALOG_MEMORY);
+  c_package_memory_verify(catalog->arena, manifest_json, patches_json, &source.found);
+  source.directory = NULL;
+  source.trust     = NULL;
+  source.name      = source.found.identifier != NULL ? source.found.identifier : C_CATALOG_MEMORY;
+  c_catalog_source_add(catalog, &source);
+
+  return NEXUS_PROGRAM_ERROR_SUCCESS();
+}
+
+NexusError *concordia_catalog_package_reload(ConcordiaCatalog *catalog, const char *identifier) {
+  NexusPath      directory;
+  CVerification *found;
+  NexusError    *error;
+  boolean        is_known = FALSE;
+  uint32         i;
+
+  NEXUS_PROGRAM_PRECONDITION(catalog != NULL && identifier != NULL, "concordia_catalog_package_reload: NULL argument");
+
+  found = (CVerification *)nexus_data_arena_allocate(catalog->arena, (uint_large)catalog->source_count * NEXUS_SIZEOF(*found));
+
+  /* All are read before any is replaced, so that an error changes nothing. */
+  for (i = 0U; i < catalog->source_count; i++) {
+    const CSource *source = &catalog->sources[i];
+
+    found[i] = source->found;
+
+    if (!nexus_strings_string_equals(source->name, identifier)) {
+      continue;
+    }
+
+    is_known = TRUE;
+
+    if (source->directory == NULL) {
+      continue;
+    }
+
+    directory = nexus_filesystem_path_create(source->directory);
+    error     = c_package_verify(catalog->arena, &directory, source->trust, &found[i]);
+
+    if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
+      return error;
+    }
+  }
+
+  if (!is_known) {
+    return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_NEXUS_JSON_ERROR_REFUSED, C_CATALOG_UNKNOWN, identifier);
+  }
+
+  /* The lists handed out stay in the arena; new ones are built. */
+  catalog->packages         = NULL;
+  catalog->package_count    = 0U;
+  catalog->package_capacity = 0U;
+  catalog->issues           = NULL;
+  catalog->issue_count      = 0U;
+  catalog->issue_capacity   = 0U;
+
+  for (i = 0U; i < catalog->source_count; i++) {
+    CSource *source = &catalog->sources[i];
+
+    source->found = found[i];
+
+    /* A package that no longer says who it is keeps the name it had. */
+    if (source->found.identifier != NULL) {
+      source->name = source->found.identifier;
+    }
+
+    c_catalog_admit(catalog, &source->found, source->name);
+  }
 
   return NEXUS_PROGRAM_ERROR_SUCCESS();
 }
