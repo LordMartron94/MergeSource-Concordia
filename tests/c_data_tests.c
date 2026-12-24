@@ -1,0 +1,93 @@
+#include <nexus.h>
+
+#include "../concordia.h"
+#include "./c_test.h"
+
+#define C_TEST_MODS_MAXIMUM 4U
+
+/* A memory package: its identifier and its one patch file. */
+typedef struct CTestMod {
+  const char *identifier;
+  const char *patches;
+} CTestMod;
+
+/* Summary: the data of memory packages, which load in the order of their identifiers. */
+static const ConcordiaData *c_test_data_compute(NexusDataArena *arena, const CTestMod *mods, uint32 count) {
+  ConcordiaProfile  profile = {NULL, NULL, 0U, NULL, 0U};
+  ConcordiaCatalog *catalog = concordia_catalog_create(arena);
+  char              manifest[256];
+  uint32            i;
+
+  for (i = 0U; i < count; i++) {
+    (void)nexus_strings_string_format_with_truncation(manifest, NEXUS_SIZEOF(manifest),
+                                                      "{\"concordia\":1,\"id\":\"%s\",\"name\":\"M\",\"version\":\"1.0.0\"}", mods[i].identifier);
+    c_test_succeed(concordia_catalog_memory_add(catalog, manifest, mods[i].patches));
+    concordia_profile_enable(arena, &profile, mods[i].identifier, NULL);
+  }
+
+  C_TEST_REQUIRE(concordia_catalog_package_count(catalog) == count);
+
+  return concordia_data_compute(arena, catalog, concordia_plan_compute(arena, catalog, &profile), NULL);
+}
+
+/* Summary: requires a value to be written as expected; "none" for no value. */
+static void c_test_value_expect(const NexusJson *value, const char *expected, int line) {
+  NexusStringBuilder builder = nexus_strings_string_builder_create_growable(0U);
+  NexusJsonWriter    writer  = nexus_json_writer_create(&builder);
+  const char        *written = "none";
+
+  if (value != NULL) {
+    nexus_json_writer_value(&writer, value);
+    c_test_succeed(nexus_json_writer_finish(&writer));
+    written = nexus_strings_string_builder_string_get(&builder);
+  }
+
+  if (!nexus_strings_string_equals(written, expected)) {
+    c_test_failure_report(__FILE__, line, written);
+  }
+
+  nexus_strings_string_builder_destroy(&builder);
+}
+
+#define C_TEST_ADD_RECORD(type, record, value) "{\"op\":\"add-record\",\"type\":\"" type "\",\"record\":\"" record "\",\"value\":" value "}"
+
+/* Summary: added records are listed by type and name, in the order of their bytes. */
+static void c_test_add_record(NexusDataArena *arena) {
+  static const CTestMod mods[] = {
+      {"a", "[" C_TEST_ADD_RECORD("weapon", "sword", "{\"damage\":10,\"tags\":[\"iron\"]}") "," C_TEST_ADD_RECORD("armor", "helm", "{}") "]"},
+      {"b", "[" C_TEST_ADD_RECORD("weapon", "axe", "{\"damage\":12}") "]"}};
+
+  const ConcordiaData *data = c_test_data_compute(arena, mods, 2U);
+
+  C_TEST_REQUIRE(concordia_data_issues_get(data).count == 0U);
+  C_TEST_REQUIRE(concordia_data_type_count(data) == 2U);
+
+  if (concordia_data_type_count(data) != 2U) {
+    return;
+  }
+
+  C_TEST_REQUIRE(nexus_strings_string_equals(concordia_data_type_get(data, 0U), "armor"));
+  C_TEST_REQUIRE(nexus_strings_string_equals(concordia_data_type_get(data, 1U), "weapon"));
+  C_TEST_REQUIRE(concordia_data_record_count(data, "weapon") == 2U);
+  C_TEST_REQUIRE(concordia_data_record_count(data, "potion") == 0U);
+  C_TEST_REQUIRE(nexus_strings_string_equals(concordia_data_record_name_get(data, "weapon", 0U), "axe"));
+  C_TEST_REQUIRE(nexus_strings_string_equals(concordia_data_record_name_get(data, "weapon", 1U), "sword"));
+  c_test_value_expect(concordia_data_record_get(data, "weapon", "sword"), "{\"damage\":10,\"tags\":[\"iron\"]}", __LINE__);
+  c_test_value_expect(concordia_data_record_get(data, "armor", "helm"), "{}", __LINE__);
+  c_test_value_expect(concordia_data_field_get(data, "weapon", "axe", "damage"), "12", __LINE__);
+  c_test_value_expect(concordia_data_field_get(data, "weapon", "axe", "weight"), "none", __LINE__);
+  c_test_value_expect(concordia_data_record_get(data, "weapon", "bow"), "none", __LINE__);
+  c_test_value_expect(concordia_data_record_get(data, "potion", "bow"), "none", __LINE__);
+}
+
+int main(void) {
+  NexusDataArena arena;
+
+  nexus_data_arena_initialize(&arena);
+
+  c_test_add_record(&arena);
+
+  nexus_data_arena_release(&arena);
+
+  return c_test_failures == 0 ? 0 : 1;
+}
