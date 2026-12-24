@@ -8,30 +8,6 @@
 #define C_TEST_ORDERS        4U
 #define C_TEST_SET_SIZE      7U
 #define C_TEST_ENABLED_MAX   8U
-#define C_TEST_MANIFEST_SIZE 1024U
-
-/* One package of a set; members is what follows "version" in its manifest, or "". */
-typedef struct CTestPackage {
-  const char *identifier;
-  const char *version;
-  const char *members;
-} CTestPackage;
-
-/* Summary: writes the package into its own directory below root and returns that directory. */
-static NexusPath c_test_package_write(const NexusPath *root, const CTestPackage *package) {
-  char      manifest[C_TEST_MANIFEST_SIZE];
-  char      name[256];
-  NexusPath directory;
-
-  (void)nexus_strings_string_format_with_truncation(name, NEXUS_SIZEOF(name), "%s-%s", package->identifier, package->version);
-  directory = c_test_path(root, name);
-  (void)nexus_strings_string_format_with_truncation(manifest, NEXUS_SIZEOF(manifest),
-                                                    "{\"concordia\":1,\"id\":\"%s\",\"name\":\"N\",\"version\":\"%s\"%s%s}", package->identifier,
-                                                    package->version, package->members[0] == '\0' ? "" : ",", package->members);
-  c_test_file_write(&directory, "concordia.json", manifest);
-
-  return directory;
-}
 
 /* Summary: a plan as text: the order as "id@version", then one line per issue. */
 static const char *c_test_plan_describe(NexusDataArena *arena, const ConcordiaCatalog *catalog, const ConcordiaPlan *plan) {

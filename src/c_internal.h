@@ -28,6 +28,8 @@
 #define C_MEMBER_EXCLUSIVE         "exclusive"
 #define C_MEMBER_PROVIDES          "provides"
 
+#define C_FAULT_NOT_INSTALLED "it is not installed" /* what a profile enables and no catalog has */
+
 #define C_FORMAT_NUMBER 1 /* of a manifest and of a profile */
 
 #define C_SEVERITY_BREAKS "breaks" /* an incompatibility that leaves a party out */

@@ -4,7 +4,6 @@
 #include "../concordia.h"
 #include "./c_internal.h"
 
-#define C_PLAN_NOT_INSTALLED   "it is not installed"
 #define C_PLAN_NOT_ENABLED     "it is installed but not enabled"
 #define C_PLAN_VERSION_BEFORE  "version "
 #define C_PLAN_VERSION_AFTER   " is not installed"
@@ -368,7 +367,7 @@ static boolean c_plan_node_link(CPlan *plan, uint32 number) {
   uint32 i;
 
   if (node->package == NULL) {
-    detail = node->version == NULL ? C_PLAN_NOT_INSTALLED : c_text_join(plan->arena, C_PLAN_VERSION_BEFORE, node->version, C_PLAN_VERSION_AFTER);
+    detail = node->version == NULL ? C_FAULT_NOT_INSTALLED : c_text_join(plan->arena, C_PLAN_VERSION_BEFORE, node->version, C_PLAN_VERSION_AFTER);
     c_plan_issue_report(plan, CIK_MISSING_REQUIREMENT, FALSE, node->identifier, NULL, detail);
 
     return FALSE;
