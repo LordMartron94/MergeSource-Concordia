@@ -132,12 +132,14 @@ static void c_test_local_create(const NexusPath *root, NexusDataArena *arena) {
   const ConcordiaPackage *package;
   const ConcordiaPlan    *plan;
   const NexusJson        *patches;
-  NexusPath               local;
-  NexusPath               directory;
-  NexusPath               path;
-  char                    long_identifier[129];
-  char                   *text       = NULL;
-  boolean                 is_present = TRUE;
+
+  NexusPath local;
+  NexusPath directory;
+  NexusPath path;
+
+  char    long_identifier[129];
+  char   *text       = NULL;
+  boolean is_present = TRUE;
 
   local     = c_test_path(root, "created");
   directory = c_test_path(&local, "com.me.mine");
