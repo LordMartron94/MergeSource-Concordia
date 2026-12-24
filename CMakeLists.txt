@@ -20,7 +20,7 @@ option(CONCORDIA_BUILD_TOOLS "Build Concordia utilities" ON)
 
 if(CONCORDIA_BUILD_TOOLS AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_executable(concordia_seal tools/c_seal.c)
-    target_link_libraries(concordia_seal PRIVATE ${concordia_project_options} Concordia::Concordia)
+    target_link_libraries(concordia_seal PRIVATE ${concordia_project_options} Concordia::Concordia Echo::Echo)
     install(TARGETS concordia_seal RUNTIME DESTINATION bin)
 endif()
 
@@ -83,6 +83,7 @@ if(BUILD_TESTING)
             "-DSEAL=$<TARGET_FILE:concordia_seal>"
             "-DLIST=$<TARGET_FILE:concordia_list_packages_example>"
             "-DPLAN=$<TARGET_FILE:concordia_plan_packages_example>"
+            "-DPLUGIN=$<TARGET_FILE:concordia_test_base>"
             "-DWORK_DIRECTORY=${CMAKE_CURRENT_BINARY_DIR}/seal-tests"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/c_seal_tests.cmake")
         set_tests_properties(concordia_seal_tests PROPERTIES TIMEOUT 120)

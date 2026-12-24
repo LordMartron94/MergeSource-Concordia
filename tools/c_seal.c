@@ -2,6 +2,8 @@
 #include <unistd.h>
 
 #include <nexus.h>
+#include <echo.h>
+#include <proteus.h>
 
 #include "../concordia.h"
 
@@ -70,6 +72,38 @@ static NexusError *c_seal_private_key_read(const NexusPath *path, byte out_key[N
   return error->code != GLOBAL_NEXUS_ERROR_SUCCESS ? error : close_error;
 }
 
+/* Summary: seals with a Proteus runtime, which reads what a binary declares. */
+static NexusError *c_seal_package_seal(const NexusPath *directory, const byte private_key[NEXUS_SIGNATURE_ED25519_PRIVATE_KEY_SIZE]) {
+  EchoRuntime    *echo = NULL;
+  ProteusRuntime *proteus;
+  NexusError     *error;
+  NexusError     *close_error;
+
+  error = echo_runtime_create(NULL, &echo);
+
+  if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
+    return error;
+  }
+
+  error = echo_runtime_start(echo);
+
+  if (error->code == GLOBAL_NEXUS_ERROR_SUCCESS) {
+    proteus = proteus_runtime_create(echo, NULL);
+    error   = concordia_package_seal(proteus, directory, private_key);
+    proteus_runtime_destroy(proteus);
+
+    close_error = echo_runtime_close(echo);
+
+    if (error->code == GLOBAL_NEXUS_ERROR_SUCCESS) {
+      error = close_error;
+    }
+  }
+
+  echo_runtime_destroy(echo);
+
+  return error;
+}
+
 int main(int argc, char **argv) {
   NexusPath   key_path;
   NexusPath   directory;
@@ -97,7 +131,7 @@ int main(int argc, char **argv) {
 
   if (error->code == GLOBAL_NEXUS_ERROR_SUCCESS && !is_public_only) {
     directory = nexus_filesystem_path_create(argv[1]);
-    error     = concordia_package_seal(NULL, &directory, private_key);
+    error     = c_seal_package_seal(&directory, private_key);
   }
 
   nexus_memory_bytes_clear_secure(private_key, NEXUS_SIZEOF(private_key));
