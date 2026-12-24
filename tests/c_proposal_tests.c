@@ -194,6 +194,138 @@ static void c_test_versions(const NexusPath *root, NexusDataArena *arena) {
   C_TEST_PROPOSE("kept", test, "proposed\nversion c from 1.0.0 to 0.9.0\nenable b to 1.5.0");
 }
 
+/* A case of every package and reference in the two arrays; the rest is zeroed. */
+#define C_TEST_CASE(test, set, references)                                                                                                           \
+  do {                                                                                                                                               \
+    nexus_memory_bytes_clear(&(test), NEXUS_SIZEOF(test));                                                                                           \
+    (test).packages      = (set);                                                                                                                    \
+    (test).package_count = C_TEST_COUNT(set);                                                                                                        \
+    (test).enabled       = (references);                                                                                                             \
+    (test).enabled_count = C_TEST_COUNT(references);                                                                                                 \
+  } while (0)
+
+/* Summary: nothing is disabled unless allowed, and then only what has to be. */
+static void c_test_disable(const NexusPath *root, NexusDataArena *arena) {
+  static const CTestPackage       packages[] = {{"a", "1.0.0", "\"requires\":[{\"id\":\"gone\"}]"}, {"b", "1.0.0", ""}};
+  static const ConcordiaReference enabled[]  = {{"a", NULL}, {"b", NULL}};
+  static const ConcordiaReference ghost[]    = {{"ghost", NULL}, {"b", NULL}};
+  CTestCase                       test;
+
+  C_TEST_CASE(test, packages, enabled);
+  C_TEST_PROPOSE("kept", test, "impossible\nPackage a requires gone, which is missing.");
+  test.allowed = CONCORDIA_PROPOSE_IGNORE;
+  C_TEST_PROPOSE("unignorable", test, "impossible\nPackage a requires gone, which is missing.");
+  test.allowed = CONCORDIA_PROPOSE_DISABLE;
+  C_TEST_PROPOSE("disabled", test, "proposed\ndisable a from 1.0.0");
+  test.enabled = ghost;
+  C_TEST_PROPOSE("disabled_ghost", test, "proposed\ndisable ghost");
+}
+
+/* Summary: of two that break each other the later goes, or with leave the clash is ignored, or a resolver is enabled. */
+static void c_test_incompatible(const NexusPath *root, NexusDataArena *arena) {
+#define C_TEST_CLASH                                                                                                                                 \
+  "\"incompatibilities\":[{\"id\":\"x\",\"version\":\"1.0.0\",\"severity\":\"breaks\",\"reason\":\"r\",\"parties\":[{\"id\":\"a\"},{\"id\":\"b\"}]}]"
+  static const CTestPackage packages[] = {{"a", "1.0.0", C_TEST_CLASH}, {"b", "1.0.0", ""}};
+  static const CTestPackage resolved[] = {
+      {"a", "1.0.0", C_TEST_CLASH}, {"b", "1.0.0", ""}, {"c", "1.0.0", "\"resolves\":[{\"id\":\"x\",\"version\":\"^1.0.0\"}]"}};
+  static const ConcordiaReference enabled[]    = {{"a", NULL}, {"b", NULL}};
+  static const ConcordiaReference reversed[]   = {{"b", NULL}, {"a", NULL}};
+  static const ConcordiaOverride  switched[]   = {{COK_IGNORE_RESOLVER, "c", NULL}};
+  CTestCase                       test;
+
+  C_TEST_CASE(test, packages, enabled);
+  C_TEST_PROPOSE("clash", test, "impossible\nPackage b is incompatible with a (x): r.");
+  test.allowed = CONCORDIA_PROPOSE_DISABLE;
+  C_TEST_PROPOSE("later", test, "proposed\ndisable b from 1.0.0");
+  test.enabled = reversed;
+  C_TEST_PROPOSE("later_reversed", test, "proposed\ndisable a from 1.0.0");
+  test.enabled = enabled;
+  test.allowed = CONCORDIA_PROPOSE_IGNORE;
+  C_TEST_PROPOSE("ignored", test, "proposed\noverride x\nPackage b is incompatible with a (x), which the profile overrides: r.");
+  test.allowed = CONCORDIA_PROPOSE_IGNORE | CONCORDIA_PROPOSE_DISABLE;
+  C_TEST_PROPOSE("ignored_not_disabled", test,
+                 "proposed\noverride x\nPackage b is incompatible with a (x), which the profile overrides: r.");
+
+  C_TEST_CASE(test, resolved, enabled);
+  C_TEST_PROPOSE("resolver", test, "proposed\nenable c to 1.0.0\nPackage b is incompatible with a (x), resolved by c: r.");
+  test.overrides      = switched;
+  test.override_count = C_TEST_COUNT(switched);
+  C_TEST_PROPOSE("switched_off", test, "impossible\nPackage b is incompatible with a (x): r.");
+}
+
+/* Summary: a version range is ignored only with leave, and before a package is disabled. */
+static void c_test_ignored_version(const NexusPath *root, NexusDataArena *arena) {
+  static const CTestPackage       packages[] = {{"a", "1.0.0", "\"requires\":[{\"id\":\"b\",\"version\":\"^2.0.0\"}]"}, {"b", "1.0.0", ""}};
+  static const CTestPackage       named[]    = {{"a", "1.0.0", "\"requires\":[{\"id\":\"ui\",\"version\":\"*\"}]"},
+                                                {"p", "1.0.0", "\"provides\":[{\"name\":\"ui\"}]"}};
+  static const ConcordiaReference enabled[]  = {{"a", NULL}};
+  CTestCase                       test;
+
+  C_TEST_CASE(test, packages, enabled);
+  C_TEST_PROPOSE("range", test, "impossible\nPackage a requires another version of b: ^2.0.0.");
+  test.allowed = CONCORDIA_PROPOSE_IGNORE | CONCORDIA_PROPOSE_DISABLE;
+  C_TEST_PROPOSE("range_ignored", test,
+                 "proposed\nenable b to 1.0.0\noverride a to b\nPackage a requires another version of b, which the profile overrides: ^2.0.0.");
+
+  C_TEST_CASE(test, named, enabled);
+  C_TEST_PROPOSE("name_range", test, "impossible\nPackage a requires another version of ui: a provided name takes no version range.");
+  test.allowed = CONCORDIA_PROPOSE_IGNORE;
+  C_TEST_PROPOSE("name_range_ignored", test,
+                 "proposed\nenable p to 1.0.0\noverride a to ui\nPackage a requires another version of ui, which the profile overrides: "
+                 "a provided name takes no version range.");
+}
+
+/* Summary: a provider is enabled, the chosen one where it can be; an exclusive name records which. */
+static void c_test_providers(const NexusPath *root, NexusDataArena *arena) {
+#define C_TEST_UI "\"provides\":[{\"name\":\"ui\",\"exclusive\":true}]"
+  static const CTestPackage packages[] = {{"a", "1.0.0", "\"requires\":[{\"id\":\"ui\"}]"}, {"p", "1.0.0", C_TEST_UI}, {"q", "1.0.0", C_TEST_UI}};
+  static const CTestPackage broken[]   = {{"a", "1.0.0", "\"requires\":[{\"id\":\"ui\"}]"},
+                                          {"p", "1.0.0", C_TEST_UI},
+                                          {"q", "1.0.0", C_TEST_UI ",\"requires\":[{\"id\":\"gone\"}]"}};
+  static const CTestPackage shared[]   = {{"a", "1.0.0", "\"requires\":[{\"id\":\"ui\"}]"},
+                                          {"p", "1.0.0", "\"provides\":[{\"name\":\"ui\"}]"},
+                                          {"q", "1.0.0", "\"provides\":[{\"name\":\"ui\"}]"}};
+  static const ConcordiaReference enabled[] = {{"a", NULL}};
+  static const ConcordiaReference three[]   = {{"a", NULL}, {"p", NULL}, {"q", NULL}};
+  static const ConcordiaOverride  chosen[]  = {{COK_CHOOSE_PROVIDER, "ui", "q"}};
+  CTestCase                       test;
+
+  C_TEST_CASE(test, packages, enabled);
+  C_TEST_PROPOSE("first_provider", test, "proposed\nenable p to 1.0.0\nprovider ui to p");
+  test.overrides      = chosen;
+  test.override_count = C_TEST_COUNT(chosen);
+  C_TEST_PROPOSE("chosen_provider", test, "proposed\nenable q to 1.0.0");
+
+  C_TEST_CASE(test, broken, enabled);
+  test.overrides      = chosen;
+  test.override_count = C_TEST_COUNT(chosen);
+  C_TEST_PROPOSE("other_provider", test, "proposed\nenable p to 1.0.0\nprovider ui from q to p");
+
+  C_TEST_CASE(test, shared, enabled);
+  C_TEST_PROPOSE("shared_name", test, "proposed\nenable p to 1.0.0");
+
+  C_TEST_CASE(test, packages, three);
+  C_TEST_PROPOSE("two_providers", test, "impossible\nPackage q is incompatible with p (ui): only one package may provide ui.");
+  test.allowed = CONCORDIA_PROPOSE_DISABLE;
+  C_TEST_PROPOSE("one_disabled", test, "proposed\ndisable q from 1.0.0");
+  test.overrides      = chosen;
+  test.override_count = C_TEST_COUNT(chosen);
+  C_TEST_PROPOSE("chosen_kept", test, "proposed\ndisable p from 1.0.0");
+}
+
+/* Summary: a package and a provided name of one spelling cannot both load. */
+static void c_test_name_taken(const NexusPath *root, NexusDataArena *arena) {
+  static const CTestPackage       packages[] = {{"a", "1.0.0", "\"provides\":[{\"name\":\"b\"}]"}, {"b", "1.0.0", ""}};
+  static const ConcordiaReference enabled[]  = {{"a", NULL}, {"b", NULL}};
+  CTestCase                       test;
+
+  C_TEST_CASE(test, packages, enabled);
+  test.allowed = CONCORDIA_PROPOSE_IGNORE;
+  C_TEST_PROPOSE("taken", test, "impossible\nPackage b is incompatible with a: b is both a package and a provided name.");
+  test.allowed = CONCORDIA_PROPOSE_DISABLE;
+  C_TEST_PROPOSE("taken_disabled", test, "proposed\ndisable b from 1.0.0");
+}
+
 int main(void) {
   NexusDataArena arena;
   NexusPath      root;
@@ -204,6 +336,11 @@ int main(void) {
   c_test_requirements(&root, &arena);
   c_test_impossible(&root, &arena);
   c_test_versions(&root, &arena);
+  c_test_disable(&root, &arena);
+  c_test_incompatible(&root, &arena);
+  c_test_ignored_version(&root, &arena);
+  c_test_providers(&root, &arena);
+  c_test_name_taken(&root, &arena);
 
   c_test_succeed(nexus_filesystem_directory_delete(&root, TRUE));
   nexus_data_arena_release(&arena);
