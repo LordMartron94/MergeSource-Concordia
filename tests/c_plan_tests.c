@@ -338,6 +338,51 @@ static void c_test_resolved(const NexusPath *root, NexusDataArena *arena) {
   C_TEST_PLAN("resolved_warning", warned, with, "a@1.0.0 b@1.0.0 r@1.0.0\nPackage b is incompatible with a (x), resolved by r: r.");
 }
 
+/*
+Summary: an exclusive name has one provider: the chosen one, else the one enabled
+  first, and what requires it then waits for the choice.
+*/
+static void c_test_exclusive(const NexusPath *root, NexusDataArena *arena) {
+  static const CTestPackage       rivals[]  = {{"a", "1.0.0", "\"requires\":[{\"id\":\"ui\"}]"},
+                                               {"c", "1.0.0", "\"requires\":[{\"id\":\"a\"}]"},
+                                               {"y", "1.0.0", "\"provides\":[{\"name\":\"ui\",\"exclusive\":true}]"},
+                                               {"z", "1.0.0", "\"provides\":[{\"name\":\"ui\"}]"},
+                                               {"r", "1.0.0", "\"requires\":[{\"id\":\"ui\"}],\"resolves\":[{\"id\":\"ui\"}]"}};
+  static const ConcordiaReference wanted[]  = {{"a", NULL}, {"c", NULL}, {"z", NULL}, {"y", NULL}};
+  static const ConcordiaReference bare[]    = {{"z", NULL}, {"y", NULL}};
+  static const ConcordiaReference one[]     = {{"a", NULL}, {"y", NULL}};
+  static const ConcordiaReference patched[] = {{"a", NULL}, {"z", NULL}, {"y", NULL}, {"r", NULL}};
+  static const ConcordiaOverride  chosen[]  = {{COK_CHOOSE_PROVIDER, "ui", "y"}};
+  static const ConcordiaOverride  unknown[] = {{COK_CHOOSE_PROVIDER, "ui", "c"}};
+  static const CTestPackage       failing[] = {{"a", "1.0.0", "\"requires\":[{\"id\":\"ui\"}]"},
+                                               {"y", "1.0.0", "\"requires\":[{\"id\":\"gone\"}],\"provides\":[{\"name\":\"ui\",\"exclusive\":true}]"},
+                                               {"z", "1.0.0", "\"provides\":[{\"name\":\"ui\"}]"}};
+  static const ConcordiaReference three[]   = {{"a", NULL}, {"y", NULL}, {"z", NULL}};
+  static const CTestPackage       used[]    = {{"a", "1.0.0", "\"uses\":[{\"id\":\"ui\"}]"},
+                                               {"y", "1.0.0", "\"provides\":[{\"name\":\"ui\",\"exclusive\":true}]"},
+                                               {"z", "1.0.0", "\"provides\":[{\"name\":\"ui\"}]"}};
+
+  C_TEST_PLAN("unchosen", rivals, wanted,
+              "z@1.0.0"
+              "\nPackage a requires ui, and no provider is chosen among y, z."
+              "\nPackage y is incompatible with z (ui): only one package may provide ui."
+              "\nPackage c was left out because a was left out.");
+  C_TEST_PLAN("unrequired", rivals, bare, "z@1.0.0\nPackage y is incompatible with z (ui): only one package may provide ui.");
+  C_TEST_PLAN("only_one", rivals, one, "y@1.0.0 a@1.0.0");
+  C_TEST_PLAN_OVERRIDDEN("chosen_provider", rivals, wanted, chosen,
+                         "y@1.0.0 a@1.0.0 c@1.0.0\nPackage z is incompatible with y (ui): only one package may provide ui.");
+  C_TEST_PLAN_OVERRIDDEN("chosen_nonsense", rivals, wanted, unknown,
+                         "z@1.0.0"
+                         "\nPackage a requires ui, and no provider is chosen among y, z."
+                         "\nPackage y is incompatible with z (ui): only one package may provide ui."
+                         "\nPackage c was left out because a was left out.");
+  C_TEST_PLAN("lifted", rivals, patched,
+              "y@1.0.0 z@1.0.0 a@1.0.0 r@1.0.0"
+              "\nPackage y is incompatible with z (ui), resolved by r: only one package may provide ui.");
+  C_TEST_PLAN_OVERRIDDEN("chosen_fails", failing, three, chosen, "z@1.0.0 a@1.0.0\nPackage y requires gone, which is missing.");
+  C_TEST_PLAN("used_exclusive", used, three, "y@1.0.0 a@1.0.0\nPackage z is incompatible with y (ui): only one package may provide ui.");
+}
+
 typedef struct CTestRange {
   const char *range;
   const char *version;
@@ -557,6 +602,7 @@ int main(void) {
   c_test_provided(&root, &arena);
   c_test_incompatible(&root, &arena);
   c_test_resolved(&root, &arena);
+  c_test_exclusive(&root, &arena);
   c_test_ranges(&root, &arena);
   c_test_random_sets(&root, &arena);
 

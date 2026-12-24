@@ -11,6 +11,7 @@
 #define C_PLAN_CYCLE_TANGLED   "tangled with "
 #define C_PLAN_CYCLE_SEPARATOR ", "
 #define C_PLAN_NAME_VERSION    "a provided name takes no version range"
+#define C_PLAN_EXCLUSIVE       "only one package may provide "
 #define C_PLAN_PRIORITY_USES   1U /* a use is tried before the "after" and "before" preferences */
 #define C_PLAN_PRIORITY_ORDER  0U
 
@@ -181,6 +182,22 @@ static uint32 c_plan_provider_find(const CPlan *plan, const char *name, uint32 f
   }
 
   return i;
+}
+
+/* Summary: TRUE when an enabled provider says that name is exclusive. */
+static boolean c_plan_name_check(const CPlan *plan, const char *name) {
+  const NexusJson *is_exclusive;
+  uint32           i;
+
+  for (i = c_plan_provider_find(plan, name, 0U); i < plan->node_count; i = c_plan_provider_find(plan, name, i + 1U)) {
+    is_exclusive = nexus_json_member_get(c_plan_provision_find(plan->nodes[i].package, name), C_MEMBER_EXCLUSIVE);
+
+    if (is_exclusive != NULL && is_exclusive->boolean_value) {
+      return TRUE;
+    }
+  }
+
+  return FALSE;
 }
 
 /* Summary: why a requirement of a name that no enabled package is or provides is not met. */
@@ -506,9 +523,10 @@ static boolean c_plan_override_check(const CPlan *plan, ConcordiaOverrideKind ki
 
 /*
 Summary: the first package by identifier that loads, is not switched off and
-  resolves the incompatibility at this version, or the node count.
+  resolves the incompatibility at this version, or the node count. An exclusive
+  name has no version, NULL, so any range takes it.
 */
-static uint32 c_plan_resolver_find(const CPlan *plan, const CPlanRecord *record, const boolean *is_loadable) {
+static uint32 c_plan_resolver_find(const CPlan *plan, const char *incompatibility, const NexusSemanticVersion *version, const boolean *is_loadable) {
   const NexusJson *entries;
   const char      *range;
   boolean          holds;
@@ -524,7 +542,7 @@ static uint32 c_plan_resolver_find(const CPlan *plan, const CPlanRecord *record,
     count = c_plan_entries_get(&plan->nodes[number], C_MEMBER_RESOLVES, &entries);
 
     for (i = 0U; i < count; i++) {
-      if (!nexus_strings_string_equals(nexus_json_member_text_get(entries->items[i], C_MEMBER_ID), record->identifier)) {
+      if (!nexus_strings_string_equals(nexus_json_member_text_get(entries->items[i], C_MEMBER_ID), incompatibility)) {
         continue;
       }
 
@@ -532,7 +550,7 @@ static uint32 c_plan_resolver_find(const CPlan *plan, const CPlanRecord *record,
       holds = TRUE;
 
       /* The range was checked with the manifest, so it parses. */
-      if (range != NULL && !c_version_range_parse(range, record->version, &holds)) {
+      if (version != NULL && range != NULL && !c_version_range_parse(range, *version, &holds)) {
         NEXUS_PROGRAM_PANIC("the version range \"%s\" of a verified manifest does not parse", range);
       }
 
@@ -543,6 +561,88 @@ static uint32 c_plan_resolver_find(const CPlan *plan, const CPlanRecord *record,
   }
 
   return plan->node_count;
+}
+
+/* Summary: the package the profile chooses to provide name, or the node count when it chooses none that does. */
+static uint32 c_plan_choice_find(const CPlan *plan, const char *name) {
+  uint32 i;
+
+  for (i = c_plan_provider_find(plan, name, 0U); i < plan->node_count; i = c_plan_provider_find(plan, name, i + 1U)) {
+    if (c_plan_override_check(plan, COK_CHOOSE_PROVIDER, name, plan->nodes[i].identifier)) {
+      break;
+    }
+  }
+
+  return i;
+}
+
+/*
+Summary: reports the first package that would load and requires an exclusive name
+  of several providers with none chosen and nothing that resolves it, and gives
+  its number; the node count when there is none.
+*/
+static uint32 c_plan_unchosen_report(CPlan *plan, const boolean *is_loadable) {
+  ConcordiaIssue issue;
+  const char   **candidates;
+  uint32         count;
+  uint32         provider;
+  uint32         i;
+
+  for (i = 0U; i < plan->need_count; i++) {
+    const CPlanNeed *need = &plan->needs[i];
+
+    if (!is_loadable[need->node] || !c_plan_name_check(plan, need->name) || c_plan_choice_find(plan, need->name) < plan->node_count ||
+        c_plan_resolver_find(plan, need->name, NULL, is_loadable) < plan->node_count) {
+      continue;
+    }
+
+    candidates = (const char **)nexus_data_arena_allocate(plan->arena, (uint_large)plan->node_count * NEXUS_SIZEOF(*candidates));
+    count      = 0U;
+
+    for (provider = c_plan_provider_find(plan, need->name, 0U); provider < plan->node_count;
+         provider = c_plan_provider_find(plan, need->name, provider + 1U)) {
+      candidates[count++] = plan->nodes[provider].identifier;
+    }
+
+    if (count < 2U) {
+      continue;
+    }
+
+    nexus_memory_bytes_clear(&issue, NEXUS_SIZEOF(issue));
+    issue.kind            = CIK_PROVIDER_UNCHOSEN;
+    issue.package         = plan->nodes[need->node].identifier;
+    issue.other           = need->name;
+    issue.candidates      = candidates;
+    issue.candidate_count = count;
+    c_plan_issue_add(plan, &issue);
+
+    return need->node;
+  }
+
+  return plan->node_count;
+}
+
+/*
+Summary: the provider of an exclusive name that the others lose to: the chosen one
+  where it would load, else the one enabled first. The node count when none would.
+*/
+static uint32 c_plan_keeper_find(const CPlan *plan, const char *name, const boolean *is_loadable) {
+  uint32 keeper = c_plan_choice_find(plan, name);
+  uint32 i;
+
+  if (keeper < plan->node_count && is_loadable[keeper]) {
+    return keeper;
+  }
+
+  keeper = plan->node_count;
+
+  for (i = c_plan_provider_find(plan, name, 0U); i < plan->node_count; i = c_plan_provider_find(plan, name, i + 1U)) {
+    if (is_loadable[i] && (keeper == plan->node_count || plan->nodes[i].position < plan->nodes[keeper].position)) {
+      keeper = i;
+    }
+  }
+
+  return keeper;
 }
 
 /* Summary: keeps the clash whose loser was enabled first. */
@@ -569,13 +669,44 @@ static CPlanClash c_plan_clash_find(const CPlan *plan, const boolean *is_loadabl
     const char        *severity = nexus_json_member_text_get(record->entry, C_MEMBER_SEVERITY);
 
     if (!nexus_strings_string_equals(severity, C_SEVERITY_BREAKS) || !c_plan_record_check(plan, record, is_loadable, &found.loser, &found.other) ||
-        c_plan_resolver_find(plan, record, is_loadable) < plan->node_count) {
+        c_plan_resolver_find(plan, record->identifier, &record->version, is_loadable) < plan->node_count) {
       continue;
     }
 
     found.incompatibility = record->identifier;
     found.detail          = nexus_json_member_text_get(record->entry, C_MEMBER_REASON);
     c_plan_clash_consider(plan, &clash, &found);
+  }
+
+  for (i = 0U; i < plan->node_count; i++) {
+    const NexusJson *entries;
+    uint32           count;
+    uint32           at;
+
+    if (!is_loadable[i]) {
+      continue;
+    }
+
+    count = c_plan_entries_get(&plan->nodes[i], C_MEMBER_PROVIDES, &entries);
+
+    for (at = 0U; at < count; at++) {
+      const char *name = nexus_json_member_text_get(entries->items[at], C_MEMBER_NAME);
+
+      if (!c_plan_name_check(plan, name) || c_plan_resolver_find(plan, name, NULL, is_loadable) < plan->node_count) {
+        continue;
+      }
+
+      found.other = c_plan_keeper_find(plan, name, is_loadable);
+
+      if (found.other == i) {
+        continue;
+      }
+
+      found.loser           = i;
+      found.incompatibility = name;
+      found.detail          = c_text_join(plan->arena, C_PLAN_EXCLUSIVE, name, "");
+      c_plan_clash_consider(plan, &clash, &found);
+    }
   }
 
   return clash;
@@ -614,7 +745,36 @@ static void c_plan_warnings_report(CPlan *plan, const boolean *is_loadable) {
 
     clash.incompatibility = record->identifier;
     clash.detail          = nexus_json_member_text_get(record->entry, C_MEMBER_REASON);
-    c_plan_clash_report(plan, &clash, TRUE, c_plan_resolver_find(plan, record, is_loadable));
+    c_plan_clash_report(plan, &clash, TRUE, c_plan_resolver_find(plan, record->identifier, &record->version, is_loadable));
+  }
+
+  for (i = 0U; i < plan->node_count; i++) {
+    const NexusJson *entries;
+    uint32           count;
+    uint32           resolver;
+    uint32           at;
+
+    if (!is_loadable[i]) {
+      continue;
+    }
+
+    count = c_plan_entries_get(&plan->nodes[i], C_MEMBER_PROVIDES, &entries);
+
+    for (at = 0U; at < count; at++) {
+      const char *name = nexus_json_member_text_get(entries->items[at], C_MEMBER_NAME);
+
+      clash.loser = i;
+      clash.other = c_plan_keeper_find(plan, name, is_loadable);
+      resolver    = c_plan_resolver_find(plan, name, NULL, is_loadable);
+
+      if (clash.other == i || resolver == plan->node_count || !c_plan_name_check(plan, name)) {
+        continue;
+      }
+
+      clash.incompatibility = name;
+      clash.detail          = c_text_join(plan->arena, C_PLAN_EXCLUSIVE, name, "");
+      c_plan_clash_report(plan, &clash, TRUE, resolver);
+    }
   }
 }
 
@@ -706,7 +866,16 @@ const ConcordiaPlan *concordia_plan_compute(NexusDataArena *arena, const Concord
   for (;;) {
     CPlanClash clash;
 
+    uint32 refused_node;
+
     c_plan_loadable_compute(&planning, is_unavailable, is_loadable);
+    refused_node = c_plan_unchosen_report(&planning, is_loadable);
+
+    if (refused_node < planning.node_count) {
+      is_unavailable[refused_node] = TRUE;
+      continue;
+    }
+
     clash = c_plan_clash_find(&planning, is_loadable);
 
     if (clash.loser == planning.node_count) {

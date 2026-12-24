@@ -47,7 +47,7 @@ static const CMember c_reference_members[] = {
     {C_MEMBER_ID, CMK_IDENTIFIER, TRUE, NULL}, {C_MEMBER_VERSION, CMK_RANGE, FALSE, NULL}, {NULL, CMK_STRING, FALSE, NULL}};
 
 static const CMember c_provision_members[] = {
-    {"name", CMK_IDENTIFIER, TRUE, NULL}, {"exclusive", CMK_BOOLEAN, FALSE, NULL}, {NULL, CMK_STRING, FALSE, NULL}};
+    {C_MEMBER_NAME, CMK_IDENTIFIER, TRUE, NULL}, {C_MEMBER_EXCLUSIVE, CMK_BOOLEAN, FALSE, NULL}, {NULL, CMK_STRING, FALSE, NULL}};
 
 static const CMember c_incompatibility_members[] = {
     {C_MEMBER_ID, CMK_IDENTIFIER, TRUE, NULL},     {C_MEMBER_VERSION, CMK_VERSION, TRUE, NULL},

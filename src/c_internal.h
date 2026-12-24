@@ -24,6 +24,7 @@
 #define C_MEMBER_PARTIES           "parties"
 #define C_MEMBER_SEVERITY          "severity"
 #define C_MEMBER_INCOMPATIBILITIES "incompatibilities"
+#define C_MEMBER_EXCLUSIVE         "exclusive"
 #define C_MEMBER_PROVIDES          "provides"
 
 #define C_SEVERITY_BREAKS "breaks" /* an incompatibility that leaves a party out */
