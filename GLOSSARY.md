@@ -58,5 +58,14 @@ _Avoid_: Conflict
 **Resolver**:
 A package that makes the parties of an incompatibility work together, so that both load.
 
+**Patch**:
+One operation on the data: adding or removing a record, or setting, adding to, multiplying or removing a field.
+
+**Record**:
+Fields under a type and a name, made and changed by patches.
+
+**Step**:
+One patch that touched a field. A later step may supersede it.
+
 **Issue**:
 One problem with one package, with a reason. A problem that stops a whole call is an error instead.

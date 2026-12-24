@@ -50,6 +50,11 @@ if(BUILD_TESTING)
     add_test(NAME concordia_plan_tests COMMAND concordia_plan_tests)
     set_tests_properties(concordia_plan_tests PROPERTIES TIMEOUT 120)
 
+    add_executable(concordia_data_tests tests/c_data_tests.c)
+    target_link_libraries(concordia_data_tests PRIVATE ${concordia_project_options} Concordia::Concordia)
+    add_test(NAME concordia_data_tests COMMAND concordia_data_tests)
+    set_tests_properties(concordia_data_tests PROPERTIES TIMEOUT 120)
+
     add_executable(concordia_proposal_tests tests/c_proposal_tests.c)
     target_link_libraries(concordia_proposal_tests PRIVATE ${concordia_project_options} Concordia::Concordia)
     add_test(NAME concordia_proposal_tests COMMAND concordia_proposal_tests)
@@ -75,6 +80,7 @@ if(BUILD_TESTING)
     concordia_add_test_plugin(app 0 C_PLUGIN_ASKS)
     concordia_add_test_plugin(failing 3 C_PLUGIN_GREETS C_PLUGIN_FAILS)
     concordia_add_test_plugin(crashing 4 C_PLUGIN_GREETS C_PLUGIN_CRASHES)
+    concordia_add_test_plugin(reader 0 C_PLUGIN_READS)
 
     # The plugins' constructors call into the test program.
     set_target_properties(concordia_session_tests PROPERTIES ENABLE_EXPORTS ON)

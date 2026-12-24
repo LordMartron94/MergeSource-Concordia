@@ -206,6 +206,7 @@ typedef struct CTestRun {
   PPluginLoader    *loader;
   CTestJournal      journal;
   CTestProbe        probe;
+  CTestReader       reader;
 
   char       written[512]; /* What the plugins reported, in order. */
   uint_large length;
@@ -242,6 +243,7 @@ static void c_test_run_create(const CTestHost *host, CTestRun *run, PPluginLoade
   run->journal.note    = c_test_run_note;
   PROTEUS_PROVIDE(run->loader, CTestJournal, &run->journal);
   PROTEUS_REQUIRE(run->loader, CTestProbe, NULL, PROTEUS_OPTIONAL);
+  PROTEUS_REQUIRE(run->loader, CTestReader, NULL, PROTEUS_OPTIONAL);
 }
 
 static void c_test_run_destroy(CTestRun *run) {
@@ -568,6 +570,96 @@ static void c_test_mismatches(const CTestHost *host, const NexusPath *root) {
   }
 }
 
+/* Summary: writes and adds a package whose one patch file adds a record named as the package is. */
+static void c_test_patched_package(const CTestHost *host, CTestRun *run, const NexusPath *root, const char *identifier, const char *plugin,
+                                   const char *members) {
+  NexusPath directory = c_test_path(root, identifier);
+  char      text[256];
+
+  (void)nexus_strings_string_format_with_truncation(text, NEXUS_SIZEOF(text),
+                                                    "[{\"op\":\"add-record\",\"type\":\"mod\",\"record\":\"%s\",\"value\":{}}]", identifier);
+  c_test_file_write(&directory, "p.json", text);
+  (void)nexus_strings_string_format_with_truncation(text, NEXUS_SIZEOF(text), ",\"patches\":[\"p.json\"]%s", members);
+  c_test_run_package(host, run, root, identifier, plugin, text);
+}
+
+/* Summary: with a session, a package that did not start patches nothing; without one, every planned package does. */
+static void c_test_data(const CTestHost *host, const NexusPath *root) {
+  NexusPath            directory = c_test_path(root, "data");
+  const ConcordiaData *data;
+  const ConcordiaPlan *plan;
+  ConcordiaSession    *session;
+  CTestRun             run;
+
+  c_test_run_create(host, &run, NULL);
+  c_test_patched_package(host, &run, &directory, "base", C_TEST_PLUGIN_BASE, "");
+  c_test_patched_package(host, &run, &directory, "failing", C_TEST_PLUGIN_FAILING, "");
+  c_test_patched_package(host, &run, &directory, "needy", NULL, C_TEST_REQUIRES("failing"));
+  plan    = concordia_plan_compute(&run.arena, run.catalog, &run.profile);
+  session = c_test_run_start(&run, NULL);
+
+  data = concordia_data_compute(&run.arena, run.catalog, plan, session);
+  C_TEST_REQUIRE(concordia_data_record_count(data, "mod") == 1U);
+  C_TEST_REQUIRE(concordia_data_record_get(data, "mod", "base") != NULL);
+
+  data = concordia_data_compute(&run.arena, run.catalog, plan, NULL);
+  C_TEST_REQUIRE(concordia_data_record_count(data, "mod") == 3U);
+
+  c_test_succeed(concordia_session_stop(session));
+  c_test_run_destroy(&run);
+}
+
+/* Summary: writes and adds a content package with one patch file, p.json. */
+static void c_test_content_package(const CTestHost *host, CTestRun *run, const NexusPath *root, const char *identifier, const char *patches,
+                                   const char *members) {
+  NexusPath directory = c_test_path(root, identifier);
+  char      text[256];
+
+  c_test_file_write(&directory, "p.json", patches);
+  (void)nexus_strings_string_format_with_truncation(text, NEXUS_SIZEOF(text), ",\"patches\":[\"p.json\"]%s", members);
+  c_test_run_package(host, run, root, identifier, NULL, text);
+}
+
+#define C_TEST_SWORD_ADD    "[{\"op\":\"add-record\",\"type\":\"weapon\",\"record\":\"sword\",\"value\":{\"damage\":10}}]"
+#define C_TEST_SWORD_SET(n) "[{\"op\":\"set\",\"type\":\"weapon\",\"record\":\"sword\",\"field\":\"damage\",\"value\":" n "}]"
+
+/*
+Summary: a plugin reads nothing while it loads. Once started it reads what
+  another package patched, nothing from one that failed, and nothing for a
+  type, record or field that is not there.
+*/
+static void c_test_values(const CTestHost *host, const NexusPath *root) {
+  NexusPath         directory = c_test_path(root, "values");
+  ConcordiaSession *session;
+  PPlugin          *plugin;
+  CTestRun          run;
+
+  c_test_run_create(host, &run, NULL);
+  c_test_content_package(host, &run, &directory, "weapons", C_TEST_SWORD_ADD, "");
+  c_test_content_package(host, &run, &directory, "rebalance", C_TEST_SWORD_SET("12"), C_TEST_REQUIRES("weapons"));
+  c_test_patched_package(host, &run, &directory, "failing", C_TEST_PLUGIN_FAILING, "");
+  c_test_run_package(host, &run, &directory, "reader", C_TEST_PLUGIN_READER, "");
+  session = c_test_run_start(&run, NULL);
+  plugin  = concordia_session_plugin_get(session, "reader");
+  C_TEST_REQUIRE(plugin != NULL);
+  C_TEST_REQUIRE(nexus_strings_string_equals(run.written, "failing+ reader+ none "));
+
+  if (plugin != NULL) {
+    c_test_succeed(PROTEUS_BIND(run.loader, plugin, CTestReader, &run.reader));
+    run.length = 0U;
+    nexus_memory_bytes_clear(run.written, NEXUS_SIZEOF(run.written));
+    CTestReader_report(&run.reader, "weapon", "sword", "damage");
+    CTestReader_report(&run.reader, "mod", "failing", "damage");
+    CTestReader_report(&run.reader, "armour", "sword", "damage");
+    CTestReader_report(&run.reader, "weapon", "axe", "damage");
+    CTestReader_report(&run.reader, "weapon", "sword", "weight");
+    C_TEST_REQUIRE(nexus_strings_string_equals(run.written, "12none none none none "));
+  }
+
+  c_test_succeed(concordia_session_stop(session));
+  c_test_run_destroy(&run);
+}
+
 /* Summary: the loader trusts a binary's hash only for as long as its admission takes. */
 static void c_test_hash_trust(const CTestHost *host, const NexusPath *root) {
   static const byte other[NEXUS_HASH_SHA256_SIZE] = {7U};
@@ -682,6 +774,8 @@ int main(int argc, char **argv) {
   c_test_forced_order(&host, &root);
   c_test_connection_by_name(&host, &root);
   c_test_failure(&host, &root);
+  c_test_data(&host, &root);
+  c_test_values(&host, &root);
   c_test_mismatches(&host, &root);
   c_test_hash_trust(&host, &root);
   c_test_journal(&host, &root);

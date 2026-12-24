@@ -182,6 +182,25 @@ extern void c_interfaces_write(NexusJsonWriter *writer, PPluginLoader *loader, P
 /* Summary: NULL when the admitted plugin records this identifier and version, else C_FAULT_IDENTITY. */
 extern const char *c_interfaces_identity_check(PPluginLoader *loader, PPlugin *plugin, const char *identifier, NexusSemanticVersion version);
 
+/* ---- PATCH ---- */
+
+/* One operation of a patch file. field and value are NULL where the operation takes none. */
+typedef struct CPatchOperation {
+  ConcordiaOperation operation;
+  const char        *type;
+  const char        *record;
+  const char        *field;
+  const NexusJson   *value;
+} CPatchOperation;
+
+/* Summary: reads one entry of a patch file. NULL, or what is wrong with its form. */
+extern const char *c_patch_operation_read(NexusDataArena *arena, const NexusJson *entry, CPatchOperation *out_operation);
+
+/* ---- SESSION ---- */
+
+/* Summary: TRUE when the session was to load the package and did not. */
+extern boolean c_session_package_is_left_out(const ConcordiaSession *session, const char *identifier);
+
 /* ---- TRUST ---- */
 
 /*

@@ -11,9 +11,9 @@ Description:
   what is made from it.
   Built so far: sealing packages, the catalog with local and memory packages,
   reload and its issues, concordia_issue_format, profiles and their overrides,
-  concordia_plan_compute, concordia_trust_loader_apply, sessions and the
-  journal. The other declarations have no definition yet, so calling one fails
-  to link.
+  concordia_plan_compute, concordia_trust_loader_apply, sessions, the journal
+  and patched data with its history. The other declarations have no definition
+  yet, so calling one fails to link.
 Layer: above Nexus, Proteus and Ordo.
 Errors:
   "asserts" in this file means a Nexus precondition: it halts a developer build
@@ -571,6 +571,11 @@ Description:
   issue, CIK_LOAD_FAILED, and each one that requires it
   CIK_REQUIREMENT_LEFT_OUT; the rest load. A package without a binary has
   nothing to start.
+  The session offers concordia.values on the loader. Once every plugin has
+  started it computes the patched data, which plugins read from then on;
+  field_get gives NULL before that. What it gives is valid until the session is
+  stopped. The loader keeps the offer after that, so load no further plugin
+  that requires concordia.values through it before another session starts.
   A requirement that a forced order runs against starts later than what requires
   it: that one is started anyway, not connected to it, and stays started when the
   later one fails.
@@ -632,6 +637,12 @@ extern NEXUS_NODISCARD NexusError *concordia_journal_read(NexusDataArena *arena,
 
 /* The patches of the planned packages, applied in order, with history. Needs no session. */
 
+/*
+Summary: ConcordiaData is the records that the planned packages' patches leave,
+  by type and name, with the history of every field.
+Ownership: from concordia_data_compute; it lives in the arena given there.
+  It borrows the catalog, which must outlive it.
+*/
 typedef struct ConcordiaData ConcordiaData;
 
 typedef enum ConcordiaOperation {
@@ -643,34 +654,124 @@ typedef enum ConcordiaOperation {
   COP_REMOVE
 } ConcordiaOperation;
 
-/* session may be NULL (tools). With one, packages that failed to start do not patch. */
-extern ConcordiaData  *concordia_data_compute(NexusDataArena *arena, const ConcordiaCatalog *catalog, const ConcordiaPlan *plan,
-                                              const ConcordiaSession *session);
+/*
+Summary: concordia_data_compute applies the patches of the planned packages.
+Description:
+  Packages patch in plan order, each its patch files in the order its manifest
+  lists them. An operation is an object with "op", "type", "record" and, as
+  listed here, "field" and "value"; the names are strings that are not empty:
+    add-record     value, an object of the record's fields; there must be no
+                   such record
+    remove-record  neither
+    set            field and value; the field need not be there yet
+    add, multiply  field and value, both numbers
+    remove         field
+  Two numbers written without fraction or exponent add and multiply exactly,
+  within int64; otherwise the result is a double and is written as one.
+  An operation of another form, one on a record or field that does not fit it
+  and one whose result does not fit a number is skipped as a CIK_INVALID_PATCH
+  warning, and the rest apply; so is a patch file that is not a JSON array. A
+  "set" of a field that another package's "set" still holds is applied with a
+  CIK_FIELD_SET_TWICE warning.
+Params:
+  plan     read during the call; computed from this catalog
+  session  may be NULL (tools). With one, the packages it did not load, after a
+    failure of their own or of a requirement, do not patch
+Returns: the data.
+Errors: a NULL arena, catalog or plan asserts.
+*/
+extern ConcordiaData *concordia_data_compute(NexusDataArena *arena, const ConcordiaCatalog *catalog, const ConcordiaPlan *plan,
+                                             const ConcordiaSession *session);
+/*
+Summary: concordia_data_issues_get gives what was skipped and what was set
+  twice, in the order of the operations.
+Description:
+  Each issue is a warning. detail names the patch file, when it has a path, and
+  the operation's index in it, or the type, record and field set twice.
+Errors: a NULL data asserts.
+*/
 extern ConcordiaIssues concordia_data_issues_get(const ConcordiaData *data);
-extern uint32          concordia_data_type_count(const ConcordiaData *data);
-extern const char     *concordia_data_type_get(const ConcordiaData *data, uint32 index);
-extern uint32          concordia_data_record_count(const ConcordiaData *data, const char *type);
-extern const char     *concordia_data_record_name_get(const ConcordiaData *data, const char *type, uint32 index);
-/* After all patches; NULL when there is none. */
+/*
+Summary: concordia_data_type_count counts the types that have a record.
+Errors: a NULL data asserts.
+*/
+extern uint32 concordia_data_type_count(const ConcordiaData *data);
+/*
+Summary: concordia_data_type_get gives a type by its place in the order of the
+  names' bytes.
+Errors: a NULL data or an index out of range asserts.
+*/
+extern const char *concordia_data_type_get(const ConcordiaData *data, uint32 index);
+/*
+Summary: concordia_data_record_count counts a type's records; 0 for an unknown
+  type.
+Errors: a NULL argument asserts.
+*/
+extern uint32 concordia_data_record_count(const ConcordiaData *data, const char *type);
+/*
+Summary: concordia_data_record_name_get gives a record's name by its place in
+  the order of the names' bytes.
+Errors: a NULL argument, an unknown type or an index out of range asserts.
+*/
+extern const char *concordia_data_record_name_get(const ConcordiaData *data, const char *type, uint32 index);
+/*
+Summary: concordia_data_record_get gives a record after all patches, as an
+  object of its fields; NULL when there is none.
+Errors: a NULL argument asserts.
+*/
 extern const NexusJson *concordia_data_record_get(const ConcordiaData *data, const char *type, const char *record);
+/*
+Summary: concordia_data_field_get gives one field after all patches; NULL when
+  there is none.
+Errors: a NULL argument asserts.
+*/
 extern const NexusJson *concordia_data_field_get(const ConcordiaData *data, const char *type, const char *record, const char *field);
 
+/*
+Summary: ConcordiaStep is one operation that touched a field.
+Description:
+  "add-record" is a step on each field it gives, and "remove-record" on each
+  field the record then had; a skipped operation is no step. Every operation but
+  "add" and "multiply" discards the steps before it.
+*/
 typedef struct ConcordiaStep {
   const char        *package;
   const char        *patch_file; /* relative to the package; NULL for a memory package */
   uint32             index;      /* of the operation in that file */
   ConcordiaOperation operation;
-  const NexusJson   *operand;
-  const NexusJson   *result;        /* the field after this step */
+  const NexusJson   *operand;       /* NULL for a removal; the field's value for "add-record" */
+  const NexusJson   *result;        /* the field after this step; NULL when removed */
   boolean            is_superseded; /* a later step discards it */
 } ConcordiaStep;
 
-/* Every step that touched one field, oldest first. */
+/*
+Summary: concordia_data_history_get gives every step that touched one field,
+  oldest first. A removed field and record keep theirs.
+Params: out_count  out
+Returns: the steps, or NULL with a count of 0 when nothing touched the field.
+Errors: a NULL argument asserts.
+*/
 extern const ConcordiaStep *concordia_data_history_get(const ConcordiaData *data, const char *type, const char *record, const char *field,
                                                        uint32 *out_count);
 
-/* Appends one operation to a patch file of a local package. field and value are NULL for record removal, field alone for
-   adding a record. */
+/*
+Summary: concordia_patch_append appends one operation to a patch file of a local
+  package.
+Description:
+  The file is rewritten, without the layout it had: first beside itself, under
+  its name with ".part", which then takes its place. It takes effect once the
+  package is reloaded.
+Params:
+  patch_file  an existing patch file; borrowed
+  field       NULL for "add-record" and "remove-record"
+  value       NULL for "remove-record" and "remove"
+Errors:
+  A NULL patch_file, type or record, an unknown operation and a field or value
+  that the operation does not take, or lacks, assert. Returns
+  NEXUS_JSON_ERROR_REFUSED for a file that is not a JSON array and for an empty
+  name or a value the operation cannot have, and an OS error for I/O. The file
+  is then as it was.
+*/
 extern NEXUS_NODISCARD NexusError *concordia_patch_append(const NexusPath *patch_file, ConcordiaOperation operation, const char *type,
                                                           const char *record, const char *field, const NexusJson *value);
 
@@ -686,18 +787,35 @@ its owner's manifest ("declares") and declared in code before the owner's load r
 
 typedef void ConcordiaFunction(void);
 
-#define CONCORDIA_HOOKS_FUNCTIONS(X, T)                                                                                                                                      \
-  /* The owner of a hook point declares it with its own function. */                                                                                                         \
-  X(T, void, point_declare, (void *context, const char *point, ConcordiaFunction *original))                                                                                 \
-  /* FALSE, and a session issue, when no such point is declared. out_next receives the next link once every plugin has started; the hook calls it, or not if it replaces. */ \
-  X(T, boolean, hook_add, (void *context, const char *point, ConcordiaFunction *hook, ConcordiaFunction **out_next))                                                         \
-  /* The head of the chain; the owner calls this, cast to its own type. Valid once every plugin has started. */                                                              \
-  X(T, ConcordiaFunction *, point_get, (void *context, const char *point))
+#define CONCORDIA_HOOKS_IDENTIFIER  "concordia.hooks"
+#define CONCORDIA_VALUES_IDENTIFIER "concordia.values"
 
-/*
-The interfaces "concordia.hooks" and "concordia.values" are not declared yet:
-the agreed form of their declarations is not one Proteus accepts.
-*/
+#define CONCORDIA_HOOKS_FUNCTIONS(F, I)                                                                                                                                      \
+  /* The owner of a hook point declares it with its own function. */                                                                                                         \
+  F(I, void, point_declare, const char *, point, ConcordiaFunction *, original)                                                                                              \
+  /* FALSE, and a session issue, when no such point is declared. out_next receives the next link once every plugin has started; the hook calls it, or not if it replaces. */ \
+  F(I, boolean, hook_add, const char *, point, ConcordiaFunction *, hook, ConcordiaFunction **, out_next)                                                                    \
+  /* The head of the chain; the owner calls this, cast to its own type. Valid once every plugin has started. */                                                              \
+  F(I, ConcordiaFunction *, point_get, const char *, point)
+
+#define CONCORDIA_HOOKS_TYPES(STRUCT, OPAQUE) OPAQUE(ConcordiaFunction)
+
+PROTEUS_INTERFACE_DEFINE(ConcordiaHooks, CONCORDIA_HOOKS_IDENTIFIER, 1, 0, CONCORDIA_HOOKS_FUNCTIONS, CONCORDIA_HOOKS_TYPES)
 
 /* Read access to the patched data, for plugins. */
-#define CONCORDIA_VALUES_FUNCTIONS(X, T) X(T, const NexusJson *, field_get, (void *context, const char *type, const char *record, const char *field))
+#define CONCORDIA_VALUES_FUNCTIONS(F, I) F(I, const NexusJson *, field_get, const char *, type, const char *, record, const char *, field)
+
+/* A plugin reads the fields of a value itself, so its layout is compared. */
+#define CONCORDIA_JSON_FIELDS(M)                                                                                                                     \
+  M(NexusJson, NexusJsonKind, kind)                                                                                                                  \
+  M(NexusJson, boolean, boolean_value)                                                                                                               \
+  M(NexusJson, int64, integer)                                                                                                                       \
+  M(NexusJson, real64, real)                                                                                                                         \
+  M(NexusJson, const char *, text)                                                                                                                   \
+  M(NexusJson, NexusJson *const *, items)                                                                                                            \
+  M(NexusJson, const char *const *, keys)                                                                                                            \
+  M(NexusJson, uint32, count)
+
+#define CONCORDIA_VALUES_TYPES(STRUCT, OPAQUE) STRUCT(NexusJson, CONCORDIA_JSON_FIELDS) OPAQUE(NexusJsonKind)
+
+PROTEUS_INTERFACE_DEFINE(ConcordiaValues, CONCORDIA_VALUES_IDENTIFIER, 1, 0, CONCORDIA_VALUES_FUNCTIONS, CONCORDIA_VALUES_TYPES)
