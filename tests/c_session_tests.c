@@ -380,23 +380,18 @@ static void c_test_connection(const CTestHost *host, const NexusPath *root) {
   c_test_run_destroy(&run);
 }
 
-/* Summary: a requirement of a provided name connects to who provides it. The plan is by hand. */
-static void c_test_connection_by_name(const CTestHost *host, const NexusPath *root) {
-  static const uint32 order[] = {1U, 0U};
+#define C_TEST_GREETER ",\"provides\":[{\"name\":\"greeter\"}]"
 
+/* Summary: a requirement of a provided name connects to who provides it. */
+static void c_test_connection_by_name(const CTestHost *host, const NexusPath *root) {
   NexusPath         directory = c_test_path(root, "connect-name");
-  ConcordiaPlan     plan;
-  ConcordiaSession *session = NULL;
+  ConcordiaSession *session;
   CTestRun          run;
 
   c_test_run_create(host, &run, NULL);
   c_test_run_package(host, &run, &directory, "app", C_TEST_PLUGIN_APP, C_TEST_REQUIRES("greeter"));
-  c_test_run_package(host, &run, &directory, "other", C_TEST_PLUGIN_OTHER, ",\"provides\":[{\"name\":\"greeter\"}]");
-
-  nexus_memory_object_clear(plan);
-  plan.order = order;
-  plan.count = 2U;
-  c_test_succeed(concordia_session_start(run.catalog, &plan, run.loader, NULL, &session));
+  c_test_run_package(host, &run, &directory, "other", C_TEST_PLUGIN_OTHER, C_TEST_GREETER);
+  session = c_test_run_start(&run, NULL);
   C_TEST_REQUIRE(c_test_run_probe(&run, session, "app") == 2);
   c_test_succeed(concordia_session_stop(session));
   c_test_run_destroy(&run);

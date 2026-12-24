@@ -36,5 +36,16 @@ The user's choices: which packages are enabled, at which version, and the overri
 **Plan**:
 The enabled packages that load, in order, with an issue for each problem.
 
+**Provided name**:
+A name that packages offer, which another may require in place of one of them. An exclusive name takes one provider.
+_Avoid_: Virtual package, capability
+
+**Incompatibility**:
+A record, with an identifier and a version, that says which packages do not work together and whether that breaks or only warns.
+_Avoid_: Conflict
+
+**Resolver**:
+A package that makes the parties of an incompatibility work together, so that both load.
+
 **Issue**:
 One problem with one package, with a reason. A problem that stops a whole call is an error instead.

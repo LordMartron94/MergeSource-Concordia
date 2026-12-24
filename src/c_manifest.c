@@ -16,7 +16,6 @@
 
 #define C_FORMAT_NUMBER         1
 #define C_IDENTIFIER_LENGTH_MAX PROTEUS_PLUGIN_IDENTIFIER_LENGTH_MAX
-#define C_SEVERITY_BREAKS       "breaks"
 #define C_SEVERITY_WARNS        "warns"
 #define C_PATH_PART_HERE        "."
 #define C_PATH_PART_PARENT      ".."
@@ -48,11 +47,12 @@ static const CMember c_reference_members[] = {
     {C_MEMBER_ID, CMK_IDENTIFIER, TRUE, NULL}, {C_MEMBER_VERSION, CMK_RANGE, FALSE, NULL}, {NULL, CMK_STRING, FALSE, NULL}};
 
 static const CMember c_provision_members[] = {
-    {"name", CMK_IDENTIFIER, TRUE, NULL}, {"exclusive", CMK_BOOLEAN, FALSE, NULL}, {NULL, CMK_STRING, FALSE, NULL}};
+    {C_MEMBER_NAME, CMK_IDENTIFIER, TRUE, NULL}, {C_MEMBER_EXCLUSIVE, CMK_BOOLEAN, FALSE, NULL}, {NULL, CMK_STRING, FALSE, NULL}};
 
-static const CMember c_incompatibility_members[] = {{C_MEMBER_ID, CMK_IDENTIFIER, TRUE, NULL}, {C_MEMBER_VERSION, CMK_VERSION, TRUE, NULL},
-                                                    {"severity", CMK_SEVERITY, TRUE, NULL},    {"parties", CMK_OBJECTS, TRUE, c_reference_members},
-                                                    {"reason", CMK_STRING, TRUE, NULL},        {NULL, CMK_STRING, FALSE, NULL}};
+static const CMember c_incompatibility_members[] = {
+    {C_MEMBER_ID, CMK_IDENTIFIER, TRUE, NULL},     {C_MEMBER_VERSION, CMK_VERSION, TRUE, NULL},
+    {C_MEMBER_SEVERITY, CMK_SEVERITY, TRUE, NULL}, {C_MEMBER_PARTIES, CMK_OBJECTS, TRUE, c_reference_members},
+    {C_MEMBER_REASON, CMK_STRING, TRUE, NULL},     {NULL, CMK_STRING, FALSE, NULL}};
 
 static const CMember c_hook_members[] = {{"point", CMK_STRING, TRUE, NULL}, {"replaces", CMK_BOOLEAN, FALSE, NULL}, {NULL, CMK_STRING, FALSE, NULL}};
 
@@ -66,8 +66,8 @@ static const CMember c_manifest_members[] = {{"concordia", CMK_FORMAT, TRUE, NUL
                                              {C_MEMBER_AFTER, CMK_STRINGS, FALSE, NULL},
                                              {C_MEMBER_BEFORE, CMK_STRINGS, FALSE, NULL},
                                              {C_MEMBER_PROVIDES, CMK_OBJECTS, FALSE, c_provision_members},
-                                             {"incompatibilities", CMK_OBJECTS, FALSE, c_incompatibility_members},
-                                             {"resolves", CMK_OBJECTS, FALSE, c_reference_members},
+                                             {C_MEMBER_INCOMPATIBILITIES, CMK_OBJECTS, FALSE, c_incompatibility_members},
+                                             {C_MEMBER_RESOLVES, CMK_OBJECTS, FALSE, c_reference_members},
                                              {C_MEMBER_PATCHES, CMK_STRINGS, FALSE, NULL},
                                              {"declares", CMK_STRINGS, FALSE, NULL},
                                              {"hooks", CMK_OBJECTS, FALSE, c_hook_members},

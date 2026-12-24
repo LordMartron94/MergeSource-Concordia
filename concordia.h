@@ -12,8 +12,9 @@ Description:
   Built so far: sealing packages, the catalog of package directories and its
   issues, concordia_issue_format, the profile edits, concordia_plan_compute,
   concordia_trust_loader_apply, sessions and the journal. The other
-  declarations have no definition yet, so calling one fails to link. A plan does not read "provides",
-  "incompatibilities", "resolves" or the profile's overrides yet.
+  declarations have no definition yet, so calling one fails to link. Of the
+  profile's overrides a plan reads only COK_IGNORE_RESOLVER and
+  COK_CHOOSE_PROVIDER yet.
 Layer: above Nexus, Proteus and Ordo.
 Errors:
   "asserts" in this file means a Nexus precondition: it halts a developer build
@@ -383,9 +384,22 @@ Description:
   the same plan in any order of adding. Only enabled packages load: a
   requirement that is installed but not enabled is missing. Of two references to
   one identifier in the profile the first holds.
+  A requirement or use that names no enabled package is met by the enabled
+  packages that "provide" the name; with a version range it is at a wrong version.
+  An incompatibility of two packages or more, at the newest version an enabled
+  package declares, holds when every party would load at a version it names.
+  A "breaks" one then leaves out the party enabled last, unless a package that
+  loads "resolves" it and COK_IGNORE_RESOLVER does not switch that off. A name a
+  provider calls "exclusive" is such an incompatibility among its providers, with
+  the name as its identifier and any range resolving it: the one chosen with
+  COK_CHOOSE_PROVIDER is kept, else the one enabled first. Without that choice,
+  what requires the name is left out too. A provided name that is the identifier
+  of a package that would load is the same kind of clash between the two.
 Returns: the plan. Its issues are the catalog's, then what is missing or at a
-  wrong version, then cycles and what was left out because of another; those
-  give the package whose own problem is the root in cause.
+  wrong version, then clashes and unchosen providers as they are settled, then
+  incompatibilities that left nothing out, warnings and resolved ones, then
+  cycles and what was left out because of another; those give the package whose
+  own problem is the root in cause.
 Ownership: the plan lives in arena; strings in it are also the catalog's, which
   must outlive it.
 Errors: a NULL argument asserts.

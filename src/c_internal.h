@@ -8,18 +8,26 @@
 #define C_SIGNATURE_FILE "concordia.sig"
 
 /* Manifest members that more than one file names. */
-#define C_MEMBER_ID         "id"
-#define C_MEMBER_NAME       "name"
-#define C_MEMBER_VERSION    "version"
-#define C_MEMBER_BINARY     "binary"
-#define C_MEMBER_PATCHES    "patches"
-#define C_MEMBER_INTERFACES "interfaces"
-#define C_MEMBER_FILES      "files"
-#define C_MEMBER_REQUIRES   "requires"
-#define C_MEMBER_USES       "uses"
-#define C_MEMBER_AFTER      "after"
-#define C_MEMBER_BEFORE     "before"
-#define C_MEMBER_PROVIDES   "provides"
+#define C_MEMBER_ID                "id"
+#define C_MEMBER_NAME              "name"
+#define C_MEMBER_VERSION           "version"
+#define C_MEMBER_BINARY            "binary"
+#define C_MEMBER_PATCHES           "patches"
+#define C_MEMBER_INTERFACES        "interfaces"
+#define C_MEMBER_FILES             "files"
+#define C_MEMBER_REQUIRES          "requires"
+#define C_MEMBER_USES              "uses"
+#define C_MEMBER_AFTER             "after"
+#define C_MEMBER_BEFORE            "before"
+#define C_MEMBER_RESOLVES          "resolves"
+#define C_MEMBER_REASON            "reason"
+#define C_MEMBER_PARTIES           "parties"
+#define C_MEMBER_SEVERITY          "severity"
+#define C_MEMBER_INCOMPATIBILITIES "incompatibilities"
+#define C_MEMBER_EXCLUSIVE         "exclusive"
+#define C_MEMBER_PROVIDES          "provides"
+
+#define C_SEVERITY_BREAKS "breaks" /* an incompatibility that leaves a party out */
 
 /* What sealing refuses and a session reports about a binary of another package. */
 #define C_FAULT_IDENTITY "the binary records another identifier or version than the manifest"
