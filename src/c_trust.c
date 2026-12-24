@@ -78,3 +78,24 @@ NexusError *c_trust_signature_check(NexusDataArena *arena, const ConcordiaTrust 
 
   return NEXUS_PROGRAM_ERROR_SUCCESS();
 }
+
+NexusError *concordia_trust_loader_apply(const ConcordiaTrust *trust, PPluginLoader *loader) {
+  NexusError *error;
+  char        key[NEXUS_HASH_HEX_BUFFER_SIZE(NEXUS_SIGNATURE_ED25519_PUBLIC_KEY_SIZE)];
+  uint32      i;
+
+  NEXUS_PROGRAM_PRECONDITION(trust != NULL && loader != NULL, "concordia_trust_loader_apply: NULL argument");
+  NEXUS_PROGRAM_PRECONDITION(trust->signer_count == 0U || trust->signers != NULL, "concordia_trust_loader_apply: NULL signers");
+
+  /* The text form returns a key that is no key as an error, where the byte form asserts. */
+  for (i = 0U; i < trust->signer_count; i++) {
+    nexus_hash_digest_format(trust->signers[i].public_key, NEXUS_SIZEOF(trust->signers[i].public_key), key, NEXUS_SIZEOF(key));
+    error = proteus_plugin_loader_trusted_signer_add_from_string(loader, key, trust->signers[i].identifiers);
+
+    if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
+      return error;
+    }
+  }
+
+  return NEXUS_PROGRAM_ERROR_SUCCESS();
+}

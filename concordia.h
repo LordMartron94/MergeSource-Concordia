@@ -99,7 +99,15 @@ typedef struct ConcordiaTrust {
 } ConcordiaTrust;
 
 /*
-Summary: registers the same signers with the loader, and unsigned admission when allowed.
+Summary: concordia_trust_loader_apply registers the same signers with the loader.
+Description:
+  A session trusts each verified binary on the loader by its hash itself, so
+  unsigned packages need no setting of the loader and allow_unsigned does
+  nothing here.
+Errors:
+  NULL arguments and NULL signers with a signer_count assert, as do a signer's
+  identifiers that Proteus refuses. A key of zeros is returned as Proteus's
+  INVALID_SIGNER_KEY; the signers before it stay registered.
 */
 extern NEXUS_NODISCARD NexusError *concordia_trust_loader_apply(const ConcordiaTrust *trust, PPluginLoader *loader);
 
@@ -206,7 +214,9 @@ extern NEXUS_NODISCARD NexusError *concordia_catalog_package_reload(ConcordiaCat
 Summary: concordia_package_seal fills in "files" and "interfaces" and signs.
 Description:
   It rewrites concordia.json, without the layout the author gave it, and writes
-  concordia.sig. So far it seals content-only packages alone.
+  concordia.sig. A binary is admitted on a loader of its own, which runs none
+  of its code, and what it declares becomes "interfaces". It must record the
+  package's identifier and version.
 Params:
   proteus      may be NULL for a content-only package
   directory    borrowed
@@ -214,9 +224,11 @@ Params:
 Errors:
   A NULL directory or private_key asserts. Returns
   NEXUS_JSON_ERROR_REFUSED for a manifest that concordia_catalog_package_add
-  would reject and for one with a binary, NEXUS_FILESYSTEM_ERROR_NOT_REGULAR_FILE
-  for a link or a special file in the directory, and an OS error for I/O.
-  Nothing is written when the package is refused.
+  would reject, for a binary of another identifier or version and for a binary
+  without a proteus, NEXUS_FILESYSTEM_ERROR_NOT_REGULAR_FILE for a link or a
+  special file in the directory, Proteus's error for a binary it does not
+  admit, and an OS error for I/O. Nothing is written when the package is
+  refused.
 */
 extern NEXUS_NODISCARD NexusError *concordia_package_seal(ProteusRuntime *proteus, const NexusPath *directory,
                                                           const byte private_key[NEXUS_SIGNATURE_ED25519_PRIVATE_KEY_SIZE]);

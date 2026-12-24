@@ -1,0 +1,86 @@
+#include <nexus.h>
+#include <proteus_plugin_api.h>
+
+#include "./c_session_interfaces.h"
+
+/*
+One source, many builds. C_PLUGIN_IDENTIFIER names the plugin and
+C_PLUGIN_BUILD is what its greeting answers. A build with C_PLUGIN_GREETS
+provides the greeting, one with C_PLUGIN_ASKS requires it and exports the
+probe, and C_PLUGIN_FAILS and C_PLUGIN_CRASHES say what load does.
+*/
+
+__attribute__((constructor)) static void c_plugin_construct(void) {
+  c_session_tests_mark();
+}
+
+PROTEUS_IMPORT_DEFINE(CTestJournal);
+
+#ifdef C_PLUGIN_GREETS
+static int32 c_plugin_build(void *context) {
+  (void)context;
+
+  return C_PLUGIN_BUILD;
+}
+
+PROTEUS_EXPORT_DEFINE(CTestGreeting) = {NULL, c_plugin_build};
+#endif
+
+#ifdef C_PLUGIN_ASKS
+PROTEUS_IMPORT_DEFINE(CTestGreeting);
+
+static int32 c_plugin_greeting_build(void *context) {
+  (void)context;
+
+  return CTestGreeting_import.build == NULL ? -1 : CTestGreeting_import.build(CTestGreeting_import.context);
+}
+
+PROTEUS_EXPORT_DEFINE(CTestProbe) = {NULL, c_plugin_greeting_build};
+#endif
+
+static void c_plugin_note(const char *event) {
+  CTestJournal_import.note(CTestJournal_import.context, event);
+}
+
+static NexusError *c_plugin_load(const ProteusState *state, void **out_user_data) {
+  (void)state;
+  *out_user_data = NULL;
+  c_plugin_note(C_PLUGIN_IDENTIFIER "+ ");
+
+#ifdef C_PLUGIN_CRASHES
+  NEXUS_PROGRAM_PANIC("this plugin dies while it starts");
+#endif
+
+#ifdef C_PLUGIN_FAILS
+  return PROTEUS_PLUGIN_FAILURE("cannot start");
+#else
+  return NEXUS_PROGRAM_ERROR_SUCCESS();
+#endif
+}
+
+static NexusError *c_plugin_unload(void *user_data) {
+  (void)user_data;
+  c_plugin_note(C_PLUGIN_IDENTIFIER "- ");
+
+  return NEXUS_PROGRAM_ERROR_SUCCESS();
+}
+
+static const ProteusPluginLifecycle c_plugin_lifecycle = {c_plugin_load, c_plugin_unload, NULL, NULL};
+
+#define C_PLUGIN_COMPATIBLE PROTEUS_VERSION_COMPATIBLE(PROTEUS_VERSION(1, 0, 0))
+
+#ifdef C_PLUGIN_ASKS
+#  define C_PLUGIN_REQUIRES(R) R(CTestJournal, PROTEUS_REQUIRED, C_PLUGIN_COMPATIBLE) R(CTestGreeting, PROTEUS_REQUIRED, C_PLUGIN_COMPATIBLE)
+#else
+#  define C_PLUGIN_REQUIRES(R) R(CTestJournal, PROTEUS_REQUIRED, C_PLUGIN_COMPATIBLE)
+#endif
+
+#if defined(C_PLUGIN_GREETS)
+#  define C_PLUGIN_PROVIDES(P) P(CTestGreeting)
+#elif defined(C_PLUGIN_ASKS)
+#  define C_PLUGIN_PROVIDES(P) P(CTestProbe)
+#else
+#  define C_PLUGIN_PROVIDES(P)
+#endif
+
+PROTEUS_PLUGIN_DEFINE(C_PLUGIN_IDENTIFIER, C_PLUGIN_IDENTIFIER, PROTEUS_VERSION(1, 0, 0), C_PLUGIN_REQUIRES, C_PLUGIN_PROVIDES, c_plugin_lifecycle);
