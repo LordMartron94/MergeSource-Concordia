@@ -9,6 +9,9 @@
 #define C_NUMBER_EXPONENT_CAPITAL "E"
 #define C_NUMBER_FRACTION_ZERO    ".0"
 
+/* Between the type, record and field of an issue's detail. */
+#define C_DATA_SEPARATOR "/"
+
 /* One field a patch touched. Absent after its removal; its steps stay. */
 typedef struct CDataField {
   const char      *name;
@@ -52,6 +55,10 @@ struct ConcordiaData {
 
   const CDataType **listed; /* the types that have a record */
   uint32            listed_count;
+
+  ConcordiaIssue *issues; /* in the order of the operations */
+  uint32          issue_count;
+  uint32          issue_capacity;
 };
 
 /*
@@ -153,6 +160,37 @@ static CDataField *c_data_field_get(ConcordiaData *data, CDataRecord *record, co
   c_list_append(data->arena, (void **)&record->fields, &record->field_count, &record->field_capacity, &new_field, NEXUS_SIZEOF(new_field));
 
   return &record->fields[record->field_count - 1U];
+}
+
+/* Summary: a warning about a package's patches, which leaves the package in. */
+static void c_data_issue_add(ConcordiaData *data, ConcordiaIssueKind kind, const char *package, const char *other, const char *detail) {
+  ConcordiaIssue issue;
+
+  nexus_memory_bytes_clear(&issue, NEXUS_SIZEOF(issue));
+  issue.kind       = kind;
+  issue.is_warning = TRUE;
+  issue.package    = package;
+  issue.other      = other;
+  issue.detail     = detail;
+  c_list_append(data->arena, (void **)&data->issues, &data->issue_count, &data->issue_capacity, &issue, NEXUS_SIZEOF(issue));
+}
+
+/* Summary: warns when a set discards what another package set. */
+static void c_data_set_check(ConcordiaData *data, const CDataField *field, const CPatchOperation *operation, const char *package) {
+  const char *described;
+  uint32      i;
+
+  for (i = 0U; i < field->step_count; i++) {
+    const ConcordiaStep *earlier = &field->steps[i];
+
+    if (earlier->operation != COP_SET || earlier->is_superseded || nexus_strings_string_equals(earlier->package, package)) {
+      continue;
+    }
+
+    described = c_text_join(data->arena, operation->type, C_DATA_SEPARATOR, operation->record);
+    described = c_text_join(data->arena, described, C_DATA_SEPARATOR, operation->field);
+    c_data_issue_add(data, CIK_FIELD_SET_TWICE, package, earlier->package, described);
+  }
 }
 
 /*
@@ -273,6 +311,10 @@ static const char *c_data_field_apply(ConcordiaData *data, const CPatchOperation
 
   if (operation->operation == COP_ADD || operation->operation == COP_MULTIPLY) {
     step->result = c_data_number_compute(data->arena, operation->operation, field->value, operation->value);
+  }
+
+  if (operation->operation == COP_SET && field != NULL) {
+    c_data_set_check(data, field, operation, step->package);
   }
 
   c_data_step_add(data, field != NULL ? field : c_data_field_get(data, record, operation->field), step);
@@ -414,8 +456,8 @@ ConcordiaIssues concordia_data_issues_get(const ConcordiaData *data) {
 
   NEXUS_PROGRAM_PRECONDITION(data != NULL, "concordia_data_issues_get: NULL data");
 
-  issues.items = NULL;
-  issues.count = 0U;
+  issues.items = data->issues;
+  issues.count = data->issue_count;
 
   return issues;
 }

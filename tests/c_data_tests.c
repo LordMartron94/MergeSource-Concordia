@@ -185,6 +185,35 @@ static void c_test_history(NexusDataArena *arena) {
   c_test_history_expect(data, "sword", "damage", all, 7U, __LINE__);
 }
 
+/* Summary: a set that discards another package's set warns with both names. */
+static void c_test_set_twice(NexusDataArena *arena) {
+  static const CTestMod mods[] = {
+      {"a", "[" C_TEST_SWORD("{\"damage\":10}") "," C_TEST_FIELD("set", "sword", "damage", "11") "," C_TEST_FIELD("set", "sword", "damage", "12") "]"},
+      {"b", "[" C_TEST_FIELD("add", "sword", "damage", "1") "," C_TEST_FIELD("set", "sword", "damage", "20") "]"},
+      {"c", "[" C_TEST_FIELD("set", "sword", "damage", "30") "]"},
+      /* What a removal discarded is not set twice. */
+      {"d", "[" C_TEST_REMOVE("sword", "damage") "," C_TEST_FIELD("set", "sword", "damage", "40") "]"}};
+
+  const ConcordiaData *data   = c_test_data_compute(arena, mods, 4U);
+  ConcordiaIssues      issues = concordia_data_issues_get(data);
+  uint32               i;
+
+  c_test_value_expect(concordia_data_field_get(data, "weapon", "sword", "damage"), "40", __LINE__);
+  C_TEST_REQUIRE(issues.count == 2U);
+
+  if (issues.count != 2U) {
+    return;
+  }
+
+  for (i = 0U; i < 2U; i++) {
+    C_TEST_REQUIRE(issues.items[i].kind == CIK_FIELD_SET_TWICE && issues.items[i].is_warning && !issues.items[i].is_overridden);
+    C_TEST_REQUIRE(nexus_strings_string_equals(issues.items[i].detail, "weapon/sword/damage"));
+  }
+
+  C_TEST_REQUIRE(nexus_strings_string_equals(issues.items[0].package, "b") && nexus_strings_string_equals(issues.items[0].other, "a"));
+  C_TEST_REQUIRE(nexus_strings_string_equals(issues.items[1].package, "c") && nexus_strings_string_equals(issues.items[1].other, "b"));
+}
+
 int main(void) {
   NexusDataArena arena;
 
@@ -194,6 +223,7 @@ int main(void) {
   c_test_field_operations(&arena);
   c_test_numbers(&arena);
   c_test_history(&arena);
+  c_test_set_twice(&arena);
 
   nexus_data_arena_release(&arena);
 
