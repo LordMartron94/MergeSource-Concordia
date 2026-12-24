@@ -3,6 +3,12 @@
 #include "../concordia.h"
 #include "./c_internal.h"
 
+#define C_FAULT_NOT_SIGNED     "it is not signed"
+#define C_FAULT_SIGNATURE_SIZE "concordia.sig is not a 64-byte signature"
+#define C_FAULT_SIGNER_OUTSIDE "its signer is not trusted for \""
+#define C_FAULT_NO_KEY         "no trusted key verifies its signature"
+#define C_QUOTE                "\""
+
 #define C_NAMESPACE_SUFFIX ".*"
 
 /*
@@ -42,14 +48,14 @@ NexusError *c_trust_signature_check(NexusDataArena *arena, const ConcordiaTrust 
 
   if (signature == NULL) {
     if (!trust->allow_unsigned) {
-      *out_fault = "it is not signed";
+      *out_fault = C_FAULT_NOT_SIGNED;
     }
 
     return NEXUS_PROGRAM_ERROR_SUCCESS();
   }
 
   if (signature_size != NEXUS_SIGNATURE_ED25519_SIZE) {
-    *out_fault = "concordia.sig is not a 64-byte signature";
+    *out_fault = C_FAULT_SIGNATURE_SIZE;
 
     return NEXUS_PROGRAM_ERROR_SUCCESS();
   }
@@ -68,8 +74,7 @@ NexusError *c_trust_signature_check(NexusDataArena *arena, const ConcordiaTrust 
     is_known = is_known || is_valid;
   }
 
-  *out_fault = is_known ? c_text_join(arena, "its signer is not trusted for \"", identifier, "\"")
-                        : "no trusted key verifies its signature";
+  *out_fault = is_known ? c_text_join(arena, C_FAULT_SIGNER_OUTSIDE, identifier, C_QUOTE) : C_FAULT_NO_KEY;
 
   return NEXUS_PROGRAM_ERROR_SUCCESS();
 }

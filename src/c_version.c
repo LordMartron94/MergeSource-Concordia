@@ -1,6 +1,5 @@
 #include <nexus.h>
 
-#include "../concordia.h"
 #include "./c_internal.h"
 
 #define C_VERSION_PARTS    3U
@@ -22,7 +21,7 @@ boolean c_version_parse(const char *text, NexusSemanticVersion *out_version) {
         break;
       }
 
-      value = value * 10U + (uint32)(text[at] - '0');
+      value = (value * 10U) + (uint32)(text[at] - '0');
       at++;
     }
 

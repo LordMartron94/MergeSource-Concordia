@@ -15,14 +15,12 @@ candidate_count, incompatibility, resolved_by, detail, cause.
 static const char *const c_test_candidates[] = {"one", "two", "three"};
 
 static const CTestSentence c_test_sentences[] = {
-    {{CIK_REJECTED_MANIFEST, FALSE, FALSE, "a", NULL, NULL, 0U, NULL, NULL, "\"x\" is missing", NULL},
-     "Package a was rejected: \"x\" is missing."},
+    {{CIK_REJECTED_MANIFEST, FALSE, FALSE, "a", NULL, NULL, 0U, NULL, NULL, "\"x\" is missing", NULL}, "Package a was rejected: \"x\" is missing."},
     {{CIK_UNTRUSTED, FALSE, FALSE, "a", NULL, NULL, 0U, NULL, NULL, "it is not signed", NULL}, "Package a is not trusted: it is not signed."},
     {{CIK_DUPLICATE, FALSE, FALSE, "a", NULL, NULL, 0U, NULL, NULL, "version 1.0.0 is there twice", NULL},
      "Package a was not added a second time: version 1.0.0 is there twice."},
     {{CIK_MISSING_REQUIREMENT, FALSE, FALSE, "a", "b", NULL, 0U, NULL, NULL, "^1.0.0", NULL}, "Package a requires b, which is missing: ^1.0.0."},
-    {{CIK_WRONG_VERSION, FALSE, FALSE, "a", "b", NULL, 0U, NULL, NULL, "^1.0.0", NULL},
-     "Package a requires another version of b: ^1.0.0."},
+    {{CIK_WRONG_VERSION, FALSE, FALSE, "a", "b", NULL, 0U, NULL, NULL, "^1.0.0", NULL}, "Package a requires another version of b: ^1.0.0."},
     {{CIK_WRONG_VERSION, TRUE, FALSE, "a", "b", NULL, 0U, NULL, NULL, "^1.0.0", NULL},
      "Package a uses b at a version it does not accept, so it loads without it: ^1.0.0."},
     {{CIK_WRONG_VERSION, FALSE, TRUE, "a", "b", NULL, 0U, NULL, NULL, "^1.0.0", NULL},
@@ -45,7 +43,8 @@ static const CTestSentence c_test_sentences[] = {
      "Package a was left out because b was left out, starting with c."},
     {{CIK_REQUIREMENT_LEFT_OUT, FALSE, FALSE, "a", "b", NULL, 0U, NULL, NULL, NULL, "b"}, "Package a was left out because b was left out."},
     {{CIK_REQUIREMENT_LEFT_OUT, FALSE, FALSE, "a", NULL, NULL, 0U, NULL, NULL, NULL, "c"}, "Package a was left out because c was left out."},
-    {{CIK_LOAD_FAILED, FALSE, FALSE, "a", NULL, NULL, 0U, NULL, NULL, "it refused to start", NULL}, "Package a failed to load: it refused to start."}};
+    {{CIK_LOAD_FAILED, FALSE, FALSE, "a", NULL, NULL, 0U, NULL, NULL, "it refused to start", NULL},
+     "Package a failed to load: it refused to start."}};
 
 int main(void) {
   NexusDataArena arena;
@@ -56,7 +55,7 @@ int main(void) {
   nexus_data_arena_initialize(&arena);
 
   for (i = 0U; i < NEXUS_SIZEOF(c_test_sentences) / NEXUS_SIZEOF(c_test_sentences[0]); i++) {
-    sentence                                    = concordia_issue_format(&arena, &c_test_sentences[i].issue);
+    sentence                                   = concordia_issue_format(&arena, &c_test_sentences[i].issue);
     is_covered[c_test_sentences[i].issue.kind] = TRUE;
 
     if (!nexus_strings_string_equals(sentence, c_test_sentences[i].sentence)) {

@@ -71,45 +71,44 @@ typedef struct CTestManifest {
 
 /* Summary: each malformed manifest is an issue that says what is wrong. */
 static void c_test_manifests(const NexusPath *root, NexusDataArena *arena) {
-  static const CTestManifest cases[] = {
-      {"{", "not valid JSON", __LINE__},
-      {"[]", "not an object", __LINE__},
-      {"{\"id\":\"base\",\"name\":\"Base\",\"version\":\"1.0.0\"}", "\"concordia\"", __LINE__},
-      {"{\"concordia\":2,\"id\":\"base\",\"name\":\"Base\",\"version\":\"1.0.0\"}", "format number", __LINE__},
-      {"{\"concordia\":\"1\",\"id\":\"base\",\"name\":\"Base\",\"version\":\"1.0.0\"}", "format number", __LINE__},
-      {"{" C_TEST_HEAD ",\"colour\":1}", "unknown member \"colour\"", __LINE__},
-      {"{\"concordia\":1,\"name\":\"Base\",\"version\":\"1.0.0\"}", "no \"id\"", __LINE__},
-      {"{\"concordia\":1,\"id\":\"base\",\"version\":\"1.0.0\"}", "no \"name\"", __LINE__},
-      {"{\"concordia\":1,\"id\":\"base\",\"name\":\"Base\"}", "no \"version\"", __LINE__},
-      {"{\"concordia\":1,\"id\":\"\",\"name\":\"Base\",\"version\":\"1.0.0\"}", "\"id\"", __LINE__},
-      {"{\"concordia\":1,\"id\":7,\"name\":\"Base\",\"version\":\"1.0.0\"}", "\"id\"", __LINE__},
-      {"{\"concordia\":1,\"id\":\"base\",\"name\":\"Base\",\"version\":\"1.0\"}", "\"version\"", __LINE__},
-      {"{\"concordia\":1,\"id\":\"base\",\"name\":\"Base\",\"version\":\"1.0.65536\"}", "\"version\"", __LINE__},
-      {"{\"concordia\":1,\"id\":\"base\",\"name\":\"Base\",\"version\":\"01.0.0\"}", "\"version\"", __LINE__},
-      {"{" C_TEST_HEAD ",\"requires\":{}}", "\"requires\"", __LINE__},
-      {"{" C_TEST_HEAD ",\"requires\":[1]}", "\"requires\"", __LINE__},
-      {"{" C_TEST_HEAD ",\"requires\":[{\"version\":\"*\"}]}", "no \"id\"", __LINE__},
-      {"{" C_TEST_HEAD ",\"uses\":[{\"id\":\"a\",\"optional\":true}]}", "unknown member \"optional\"", __LINE__},
-      {"{" C_TEST_HEAD ",\"after\":[1]}", "\"after\"", __LINE__},
-      {"{" C_TEST_HEAD ",\"provides\":[{\"name\":\"ui\",\"exclusive\":1}]}", "\"exclusive\"", __LINE__},
-      {"{" C_TEST_HEAD ",\"incompatibilities\":[{\"id\":\"x\",\"version\":\"1.0.0\",\"severity\":\"hurts\","
-       "\"parties\":[{\"id\":\"a\"}],\"reason\":\"r\"}]}",
-       "\"severity\"", __LINE__},
-      {"{" C_TEST_HEAD ",\"incompatibilities\":[{\"id\":\"x\",\"version\":\"1.0.0\",\"severity\":\"warns\","
-       "\"reason\":\"r\"}]}",
-       "no \"parties\"", __LINE__},
-      {"{" C_TEST_HEAD ",\"hooks\":[{\"replaces\":false}]}", "no \"point\"", __LINE__},
-      {"{" C_TEST_HEAD ",\"interfaces\":[]}", "\"interfaces\"", __LINE__},
-      {"{" C_TEST_HEAD ",\"patches\":[\"a.json\"]}", "\"a.json\" is not among \"files\"", __LINE__},
-      {"{" C_TEST_HEAD ",\"binary\":\"a.so\"}", "\"a.so\" is not among \"files\"", __LINE__},
-      {"{" C_TEST_HEAD ",\"files\":[]}", "\"files\"", __LINE__},
-      {"{" C_TEST_HEAD ",\"files\":{\"a\":\"abc\"}}", "SHA-256", __LINE__},
-      {"{" C_TEST_HEAD ",\"files\":{\"../a\":\"" C_TEST_DIGEST "\"}}", "leaves the package", __LINE__},
-      {"{" C_TEST_HEAD ",\"files\":{\"/etc/passwd\":\"" C_TEST_DIGEST "\"}}", "leaves the package", __LINE__},
-      {"{" C_TEST_HEAD ",\"files\":{\"a/../../b\":\"" C_TEST_DIGEST "\"}}", "leaves the package", __LINE__},
-      {"{" C_TEST_HEAD ",\"files\":{\"a//b\":\"" C_TEST_DIGEST "\"}}", "leaves the package", __LINE__},
-      {"{" C_TEST_HEAD ",\"files\":{\"./a\":\"" C_TEST_DIGEST "\"}}", "leaves the package", __LINE__}};
-  static const ConcordiaTrust trust = {NULL, 0U, TRUE};
+  static const CTestManifest  cases[] = {{"{", "not valid JSON", __LINE__},
+                                         {"[]", "not an object", __LINE__},
+                                         {"{\"id\":\"base\",\"name\":\"Base\",\"version\":\"1.0.0\"}", "\"concordia\"", __LINE__},
+                                         {"{\"concordia\":2,\"id\":\"base\",\"name\":\"Base\",\"version\":\"1.0.0\"}", "format number", __LINE__},
+                                         {"{\"concordia\":\"1\",\"id\":\"base\",\"name\":\"Base\",\"version\":\"1.0.0\"}", "format number", __LINE__},
+                                         {"{" C_TEST_HEAD ",\"colour\":1}", "unknown member \"colour\"", __LINE__},
+                                         {"{\"concordia\":1,\"name\":\"Base\",\"version\":\"1.0.0\"}", "no \"id\"", __LINE__},
+                                         {"{\"concordia\":1,\"id\":\"base\",\"version\":\"1.0.0\"}", "no \"name\"", __LINE__},
+                                         {"{\"concordia\":1,\"id\":\"base\",\"name\":\"Base\"}", "no \"version\"", __LINE__},
+                                         {"{\"concordia\":1,\"id\":\"\",\"name\":\"Base\",\"version\":\"1.0.0\"}", "\"id\"", __LINE__},
+                                         {"{\"concordia\":1,\"id\":7,\"name\":\"Base\",\"version\":\"1.0.0\"}", "\"id\"", __LINE__},
+                                         {"{\"concordia\":1,\"id\":\"base\",\"name\":\"Base\",\"version\":\"1.0\"}", "\"version\"", __LINE__},
+                                         {"{\"concordia\":1,\"id\":\"base\",\"name\":\"Base\",\"version\":\"1.0.65536\"}", "\"version\"", __LINE__},
+                                         {"{\"concordia\":1,\"id\":\"base\",\"name\":\"Base\",\"version\":\"01.0.0\"}", "\"version\"", __LINE__},
+                                         {"{" C_TEST_HEAD ",\"requires\":{}}", "\"requires\"", __LINE__},
+                                         {"{" C_TEST_HEAD ",\"requires\":[1]}", "\"requires\"", __LINE__},
+                                         {"{" C_TEST_HEAD ",\"requires\":[{\"version\":\"*\"}]}", "no \"id\"", __LINE__},
+                                         {"{" C_TEST_HEAD ",\"uses\":[{\"id\":\"a\",\"optional\":true}]}", "unknown member \"optional\"", __LINE__},
+                                         {"{" C_TEST_HEAD ",\"after\":[1]}", "\"after\"", __LINE__},
+                                         {"{" C_TEST_HEAD ",\"provides\":[{\"name\":\"ui\",\"exclusive\":1}]}", "\"exclusive\"", __LINE__},
+                                         {"{" C_TEST_HEAD ",\"incompatibilities\":[{\"id\":\"x\",\"version\":\"1.0.0\",\"severity\":\"hurts\","
+                                          "\"parties\":[{\"id\":\"a\"}],\"reason\":\"r\"}]}",
+                                          "\"severity\"", __LINE__},
+                                         {"{" C_TEST_HEAD ",\"incompatibilities\":[{\"id\":\"x\",\"version\":\"1.0.0\",\"severity\":\"warns\","
+                                          "\"reason\":\"r\"}]}",
+                                          "no \"parties\"", __LINE__},
+                                         {"{" C_TEST_HEAD ",\"hooks\":[{\"replaces\":false}]}", "no \"point\"", __LINE__},
+                                         {"{" C_TEST_HEAD ",\"interfaces\":[]}", "\"interfaces\"", __LINE__},
+                                         {"{" C_TEST_HEAD ",\"patches\":[\"a.json\"]}", "\"a.json\" is not among \"files\"", __LINE__},
+                                         {"{" C_TEST_HEAD ",\"binary\":\"a.so\"}", "\"a.so\" is not among \"files\"", __LINE__},
+                                         {"{" C_TEST_HEAD ",\"files\":[]}", "\"files\"", __LINE__},
+                                         {"{" C_TEST_HEAD ",\"files\":{\"a\":\"abc\"}}", "SHA-256", __LINE__},
+                                         {"{" C_TEST_HEAD ",\"files\":{\"../a\":\"" C_TEST_DIGEST "\"}}", "leaves the package", __LINE__},
+                                         {"{" C_TEST_HEAD ",\"files\":{\"/etc/passwd\":\"" C_TEST_DIGEST "\"}}", "leaves the package", __LINE__},
+                                         {"{" C_TEST_HEAD ",\"files\":{\"a/../../b\":\"" C_TEST_DIGEST "\"}}", "leaves the package", __LINE__},
+                                         {"{" C_TEST_HEAD ",\"files\":{\"a//b\":\"" C_TEST_DIGEST "\"}}", "leaves the package", __LINE__},
+                                         {"{" C_TEST_HEAD ",\"files\":{\"./a\":\"" C_TEST_DIGEST "\"}}", "leaves the package", __LINE__}};
+  static const ConcordiaTrust trust   = {NULL, 0U, TRUE};
   NexusPath                   directory;
   uint32                      i;
 
@@ -155,8 +154,8 @@ static NexusPath c_test_listing_create(const NexusPath *root, const char *name) 
 
   directory = c_test_path(root, name);
   c_test_succeed(nexus_hash_sha256(C_TEST_DATA, nexus_strings_string_length_get(C_TEST_DATA), digest));
-  nexus_hash_digest_format(digest, sizeof(digest), hex, sizeof(hex));
-  (void)nexus_strings_string_format_with_truncation(manifest, sizeof(manifest), "{" C_TEST_HEAD ",\"files\":{\"sub/data.txt\":\"%s\"}}", hex);
+  nexus_hash_digest_format(digest, NEXUS_SIZEOF(digest), hex, NEXUS_SIZEOF(hex));
+  (void)nexus_strings_string_format_with_truncation(manifest, NEXUS_SIZEOF(manifest), "{" C_TEST_HEAD ",\"files\":{\"sub/data.txt\":\"%s\"}}", hex);
   c_test_file_write(&directory, "concordia.json", manifest);
   c_test_file_write(&directory, "sub/data.txt", C_TEST_DATA);
 
@@ -244,7 +243,7 @@ static NexusPath c_test_package_create(const NexusPath *root, const char *direct
   NexusPath directory;
 
   directory = c_test_path(root, directory_name);
-  (void)nexus_strings_string_format_with_truncation(manifest, sizeof(manifest),
+  (void)nexus_strings_string_format_with_truncation(manifest, NEXUS_SIZEOF(manifest),
                                                     "{\"concordia\":1,\"id\":\"%s\",\"name\":\"Base\",\"version\":\"%s\"}", identifier, version);
   c_test_file_write(&directory, "concordia.json", manifest);
 
@@ -263,18 +262,19 @@ static ConcordiaSigner c_test_signer(const byte *seed, const char *identifiers) 
 
 /* Summary: a sealed package is trusted under its signer, and nothing else passes for it. */
 static void c_test_trust(const NexusPath *root, NexusDataArena *arena) {
-  static const byte     seed[NEXUS_SIGNATURE_ED25519_PRIVATE_KEY_SIZE]  = {1U};
-  static const byte     other[NEXUS_SIGNATURE_ED25519_PRIVATE_KEY_SIZE] = {2U};
-  ConcordiaSigner       signers[2];
-  ConcordiaTrust        trust  = {NULL, 0U, FALSE};
-  ConcordiaTrust        no_one = {NULL, 0U, FALSE};
-  ConcordiaTrust        anyone = {NULL, 0U, TRUE};
-  ConcordiaCatalog     *catalog;
-  NexusPath             directory;
-  NexusPath             path;
-  char                 *text = NULL;
-  char                 *letter;
-  uint32                i;
+  static const byte seed[NEXUS_SIGNATURE_ED25519_PRIVATE_KEY_SIZE]  = {1U};
+  static const byte other[NEXUS_SIGNATURE_ED25519_PRIVATE_KEY_SIZE] = {2U};
+  ConcordiaSigner   signers[2];
+  ConcordiaTrust    trust  = {NULL, 0U, FALSE};
+  ConcordiaTrust    no_one = {NULL, 0U, FALSE};
+  ConcordiaTrust    anyone = {NULL, 0U, TRUE};
+
+  ConcordiaCatalog *catalog;
+  NexusPath         directory;
+  NexusPath         path;
+  char             *text = NULL;
+  char             *letter;
+  uint32            i;
 
   static const char *const covering[] = {"acme.tools.saw", "acme.*", "acme.tools.*"};
   static const char *const outside[]  = {"acme.tools", "acme.tools.saw.*", "acme.tool", "other.*"};
@@ -336,7 +336,7 @@ static void c_test_trust(const NexusPath *root, NexusDataArena *arena) {
 
   c_test_succeed(concordia_package_seal(NULL, &directory, seed));
   path = c_test_path(&directory, "concordia.sig");
-  c_test_succeed(nexus_filesystem_bytes_write(&path, seed, sizeof(seed)));
+  c_test_succeed(nexus_filesystem_bytes_write(&path, seed, NEXUS_SIZEOF(seed)));
   c_test_refused(root, arena, &directory, &trust, CIK_UNTRUSTED, "not a 64-byte signature", __LINE__);
 
   c_test_succeed(nexus_filesystem_file_delete(&path));
@@ -348,19 +348,19 @@ static void c_test_trust(const NexusPath *root, NexusDataArena *arena) {
 
 /* Summary: sealing lists every file, again when repeated, and writes nothing for a package it refuses. */
 static void c_test_seal(const NexusPath *root, NexusDataArena *arena) {
-  static const byte       seed[NEXUS_SIGNATURE_ED25519_PRIVATE_KEY_SIZE] = {1U};
-  ConcordiaSigner         signer;
+  static const byte seed[NEXUS_SIGNATURE_ED25519_PRIVATE_KEY_SIZE] = {1U};
+  ConcordiaSigner   signer;
+
   ConcordiaTrust          trust = {NULL, 1U, FALSE};
   ConcordiaCatalog       *catalog;
   const ConcordiaPackage *package;
   NexusPath               directory;
   NexusPath               path;
-  boolean                 is_present;
+  boolean                 is_present = TRUE;
   uint32                  i;
 
-  static const char *const refused[] = {
-      "{", "{\"concordia\":1}", "{" C_TEST_HEAD ",\"patches\":[\"none.json\"]}",
-      "{" C_TEST_HEAD ",\"binary\":\"data/table.txt\"}"};
+  static const char *const refused[] = {"{", "{\"concordia\":1}", "{" C_TEST_HEAD ",\"patches\":[\"none.json\"]}",
+                                        "{" C_TEST_HEAD ",\"binary\":\"data/table.txt\"}"};
 
   signer        = c_test_signer(seed, "base");
   trust.signers = &signer;

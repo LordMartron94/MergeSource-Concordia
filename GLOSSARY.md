@@ -1,0 +1,25 @@
+# Concordia
+
+Concordia manages the packages an application loads.
+
+## Language
+
+**Package**:
+A directory with a manifest that names every other file by its hash: what is installed, signed and loaded.
+_Avoid_: Mod (which is one use of a package), bundle
+
+**Manifest**:
+The package's `concordia.json`.
+
+**Sealing**:
+Writing each file's hash into the manifest and signing it.
+
+**Signer**:
+A key that an application trusts for one identifier or a namespace.
+
+**Catalog**:
+Every package an application has added and Concordia has verified.
+_Avoid_: Registry, repository
+
+**Issue**:
+One problem with one package, with a reason. A problem that stops a whole call is an error instead.

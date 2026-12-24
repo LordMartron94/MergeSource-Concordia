@@ -1,6 +1,5 @@
 #include <nexus.h>
 
-#include "../concordia.h"
 #include "./c_internal.h"
 
 #define C_LIST_CAPACITY_FIRST 8U
@@ -22,6 +21,6 @@ void c_list_append(NexusDataArena *arena, void **items, uint32 *count, uint32 *c
     *capacity = grown_capacity;
   }
 
-  nexus_memory_bytes_copy(element, (byte *)*items + (uint_large)*count * element_size, element_size);
+  nexus_memory_bytes_copy(element, (byte *)*items + ((uint_large)*count * element_size), element_size);
   (*count)++;
 }

@@ -25,7 +25,7 @@ int main(int argc, char **argv) {
   NexusPath               directory;
   uint32                  i;
 
-  if (argc != 4 || !nexus_hash_digest_parse(argv[2], signer.public_key, sizeof(signer.public_key)) || argv[3][0] == '\0') {
+  if (argc != 4 || !nexus_hash_digest_parse(argv[2], signer.public_key, NEXUS_SIZEOF(signer.public_key)) || argv[3][0] == '\0') {
     c_list_check(nexus_stdio_stderr_write_cstring("Usage: c_list_packages <packages directory> <public key> <identifier or namespace>\n"));
 
     return 1;

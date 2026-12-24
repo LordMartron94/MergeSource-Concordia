@@ -15,6 +15,10 @@ The seed file holds the 32 bytes of an Ed25519 seed, as proteus_sign reads it,
 and only its owner may have access to it.
 */
 
+#define C_SEAL_USAGE             "Usage: concordia_seal <package directory> <raw-seed-file>\n       concordia_seal --public-key <raw-seed-file>\n"
+#define C_SEAL_INSPECTING        "Inspecting signing key file"
+#define C_SEAL_PRINT_LINE        "%s\n"
+#define C_SEAL_SEALED            "Sealed %s.\nPublic key: %s\n"
 #define C_SEAL_OPTION_PUBLIC_KEY "--public-key"
 #define C_SEAL_ERROR_CAPACITY    2048U
 
@@ -22,9 +26,9 @@ static void c_seal_error_print(NexusError *error) {
   char        buffer[C_SEAL_ERROR_CAPACITY];
   NexusError *output_error;
 
-  (void)!nexus_program_errors_error_print(error, buffer, sizeof(buffer));
-  buffer[sizeof(buffer) - 1U] = '\0';
-  output_error                = nexus_stdio_stderr_write_formatted("%s\n", buffer);
+  (void)!nexus_program_errors_error_print(error, buffer, NEXUS_SIZEOF(buffer));
+  buffer[NEXUS_SIZEOF(buffer) - 1U] = '\0';
+  output_error                      = nexus_stdio_stderr_write_formatted(C_SEAL_PRINT_LINE, buffer);
 
   if (output_error->code == GLOBAL_NEXUS_ERROR_SUCCESS) {
     output_error = nexus_stdio_stderr_flush();
@@ -48,7 +52,7 @@ static NexusError *c_seal_private_key_read(const NexusPath *path, byte out_key[N
   }
 
   if (fstat(nexus_filesystem_file_descriptor_get(file), &info) != 0) {
-    error = NEXUS_PROGRAM_ERROR_FROM_ERRNO("Inspecting signing key file");
+    error = NEXUS_PROGRAM_ERROR_FROM_ERRNO(C_SEAL_INSPECTING);
   } else if (!S_ISREG(info.st_mode) || info.st_uid != geteuid() || (info.st_mode & (S_IRWXG | S_IRWXO)) != 0 ||
              info.st_size != NEXUS_SIGNATURE_ED25519_PRIVATE_KEY_SIZE) {
     error = NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_NEXUS_FILESYSTEM_ERROR_NOT_REGULAR_FILE,
@@ -77,8 +81,7 @@ int main(int argc, char **argv) {
 
   if (argc != 3 || nexus_strings_string_length_get(argv[1]) > NEXUS_FILESYSTEM_MAX_PATH_LENGTH ||
       nexus_strings_string_length_get(argv[2]) > NEXUS_FILESYSTEM_MAX_PATH_LENGTH) {
-    error = nexus_stdio_stderr_write_cstring("Usage: concordia_seal <package directory> <raw-seed-file>\n"
-                                             "       concordia_seal --public-key <raw-seed-file>\n");
+    error = nexus_stdio_stderr_write_cstring(C_SEAL_USAGE);
     (void)error;
 
     return 1;
@@ -97,15 +100,15 @@ int main(int argc, char **argv) {
     error     = concordia_package_seal(NULL, &directory, private_key);
   }
 
-  nexus_memory_bytes_clear_secure(private_key, sizeof(private_key));
+  nexus_memory_bytes_clear_secure(private_key, NEXUS_SIZEOF(private_key));
 
   if (error->code == GLOBAL_NEXUS_ERROR_SUCCESS) {
-    nexus_hash_digest_format(public_key, sizeof(public_key), public_text, sizeof(public_text));
+    nexus_hash_digest_format(public_key, NEXUS_SIZEOF(public_key), public_text, NEXUS_SIZEOF(public_text));
 
     if (is_public_only) {
-      error = nexus_stdio_stdout_write_formatted("%s\n", public_text);
+      error = nexus_stdio_stdout_write_formatted(C_SEAL_PRINT_LINE, public_text);
     } else {
-      error = nexus_stdio_stdout_write_formatted("Sealed %s.\nPublic key: %s\n", argv[1], public_text);
+      error = nexus_stdio_stdout_write_formatted(C_SEAL_SEALED, argv[1], public_text);
     }
   }
 

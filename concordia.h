@@ -156,7 +156,8 @@ Errors:
   As concordia_catalog_package_add. On an error, the packages before the one
   that failed stay added.
 */
-extern NEXUS_NODISCARD NexusError *concordia_catalog_directory_add(ConcordiaCatalog *catalog, const NexusPath *directory, const ConcordiaTrust *trust);
+extern NEXUS_NODISCARD NexusError *concordia_catalog_directory_add(ConcordiaCatalog *catalog, const NexusPath *directory,
+                                                                   const ConcordiaTrust *trust);
 /*
 Summary: a package the application itself supplies, typically its base data. Trusted. patches_json may be NULL. Both are copied.
 */
@@ -228,7 +229,7 @@ typedef enum ConcordiaIssueKind {
   CIK_UNTRUSTED,
   CIK_DUPLICATE,
   CIK_MISSING_REQUIREMENT,
-  CIK_WRONG_VERSION,      /* a warning when it is only used */
+  CIK_WRONG_VERSION, /* a warning when it is only used */
   CIK_CYCLE,
   CIK_INCOMPATIBLE,
   CIK_PROVIDER_UNCHOSEN,
@@ -249,11 +250,11 @@ Description:
 */
 typedef struct ConcordiaIssue {
   ConcordiaIssueKind kind;
-  boolean            is_warning;      /* FALSE: the package is left out */
-  boolean            is_overridden;   /* the profile overrode it; nothing was left out */
+  boolean            is_warning;    /* FALSE: the package is left out */
+  boolean            is_overridden; /* the profile overrode it; nothing was left out */
   const char        *package;
-  const char        *other;           /* may be NULL */
-  const char *const *candidates;      /* CIK_PROVIDER_UNCHOSEN: every provider */
+  const char        *other;      /* may be NULL */
+  const char *const *candidates; /* CIK_PROVIDER_UNCHOSEN: every provider */
   uint32             candidate_count;
   const char        *incompatibility; /* may be NULL */
   const char        *resolved_by;     /* the package that resolved it, or NULL */
@@ -349,7 +350,7 @@ extern const ConcordiaPlan *concordia_plan_compute(NexusDataArena *arena, const 
 /* A changed profile under which everything holds, chosen by Ordo's solver. Never applied by itself. */
 
 typedef enum ConcordiaProposalStatus {
-  CPS_UNCHANGED,  /* the profile already holds */
+  CPS_UNCHANGED, /* the profile already holds */
   CPS_PROPOSED,
   CPS_IMPOSSIBLE, /* issues say why */
   CPS_GAVE_UP     /* the step limit was reached */
@@ -388,8 +389,8 @@ typedef struct ConcordiaProposal {
 } ConcordiaProposal;
 
 /* options may be NULL. */
-extern const ConcordiaProposal *concordia_proposal_compute(NexusDataArena *arena, const ConcordiaCatalog *catalog,
-                                                           const ConcordiaProfile *profile, const ConcordiaProposalOptions *options);
+extern const ConcordiaProposal *concordia_proposal_compute(NexusDataArena *arena, const ConcordiaCatalog *catalog, const ConcordiaProfile *profile,
+                                                           const ConcordiaProposalOptions *options);
 
 /* ---------------------------------------------------------------------------- */
 /* SESSION                                                                      */
@@ -406,7 +407,7 @@ that package and its dependents and becomes a session issue. journal (may be NUL
 */
 extern NEXUS_NODISCARD NexusError *concordia_session_start(const ConcordiaCatalog *catalog, const ConcordiaPlan *plan, PPluginLoader *loader,
                                                            const NexusPath *journal, ConcordiaSession **out_session);
-extern ConcordiaIssues concordia_session_issues_get(const ConcordiaSession *session);
+extern ConcordiaIssues             concordia_session_issues_get(const ConcordiaSession *session);
 /* NULL when that package did not start or has no binary. For binding the plugin's exports to the host. */
 extern PPlugin *concordia_session_plugin_get(const ConcordiaSession *session, const char *identifier);
 /* Unloads in reverse order. */
@@ -432,13 +433,13 @@ typedef enum ConcordiaOperation {
 } ConcordiaOperation;
 
 /* session may be NULL (tools). With one, packages that failed to start do not patch. */
-extern ConcordiaData *concordia_data_compute(NexusDataArena *arena, const ConcordiaCatalog *catalog, const ConcordiaPlan *plan,
-                                             const ConcordiaSession *session);
+extern ConcordiaData  *concordia_data_compute(NexusDataArena *arena, const ConcordiaCatalog *catalog, const ConcordiaPlan *plan,
+                                              const ConcordiaSession *session);
 extern ConcordiaIssues concordia_data_issues_get(const ConcordiaData *data);
-extern uint32 concordia_data_type_count(const ConcordiaData *data);
-extern const char *concordia_data_type_get(const ConcordiaData *data, uint32 index);
-extern uint32 concordia_data_record_count(const ConcordiaData *data, const char *type);
-extern const char *concordia_data_record_name_get(const ConcordiaData *data, const char *type, uint32 index);
+extern uint32          concordia_data_type_count(const ConcordiaData *data);
+extern const char     *concordia_data_type_get(const ConcordiaData *data, uint32 index);
+extern uint32          concordia_data_record_count(const ConcordiaData *data, const char *type);
+extern const char     *concordia_data_record_name_get(const ConcordiaData *data, const char *type, uint32 index);
 /* After all patches; NULL when there is none. */
 extern const NexusJson *concordia_data_record_get(const ConcordiaData *data, const char *type, const char *record);
 extern const NexusJson *concordia_data_field_get(const ConcordiaData *data, const char *type, const char *record, const char *field);
@@ -466,7 +467,6 @@ extern NEXUS_NODISCARD NexusError *concordia_patch_append(const NexusPath *patch
 /* PLUGIN SIDE                                                                  */
 /* ---------------------------------------------------------------------------- */
 
-
 /*
 Concordia offers these to plugins; the context arrives in the table, as with any Proteus interface. A hook point is listed in
 its owner's manifest ("declares") and declared in code before the owner's load returns. A hook is listed in its plugin's
@@ -475,12 +475,12 @@ its owner's manifest ("declares") and declared in code before the owner's load r
 
 typedef void ConcordiaFunction(void);
 
-#define CONCORDIA_HOOKS_FUNCTIONS(X, T)                                                                                                              \
-  /* The owner of a hook point declares it with its own function. */                                                                                 \
-  X(T, void, point_declare, (void *context, const char *point, ConcordiaFunction *original))                                                         \
-  /* FALSE, and a session issue, when no such point is declared. out_next receives the next link once every plugin has started; the hook calls it, or not if it replaces. */                                     \
-  X(T, boolean, hook_add, (void *context, const char *point, ConcordiaFunction *hook, ConcordiaFunction **out_next))                                    \
-  /* The head of the chain; the owner calls this, cast to its own type. Valid once every plugin has started. */                                      \
+#define CONCORDIA_HOOKS_FUNCTIONS(X, T)                                                                                                                                      \
+  /* The owner of a hook point declares it with its own function. */                                                                                                         \
+  X(T, void, point_declare, (void *context, const char *point, ConcordiaFunction *original))                                                                                 \
+  /* FALSE, and a session issue, when no such point is declared. out_next receives the next link once every plugin has started; the hook calls it, or not if it replaces. */ \
+  X(T, boolean, hook_add, (void *context, const char *point, ConcordiaFunction *hook, ConcordiaFunction **out_next))                                                         \
+  /* The head of the chain; the owner calls this, cast to its own type. Valid once every plugin has started. */                                                              \
   X(T, ConcordiaFunction *, point_get, (void *context, const char *point))
 
 /*
@@ -489,5 +489,4 @@ the agreed form of their declarations is not one Proteus accepts.
 */
 
 /* Read access to the patched data, for plugins. */
-#define CONCORDIA_VALUES_FUNCTIONS(X, T)                                                                                                             \
-  X(T, const NexusJson *, field_get, (void *context, const char *type, const char *record, const char *field))
+#define CONCORDIA_VALUES_FUNCTIONS(X, T) X(T, const NexusJson *, field_get, (void *context, const char *type, const char *record, const char *field))

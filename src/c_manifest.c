@@ -1,15 +1,25 @@
 #include <nexus.h>
+#include <proteus_plugin_api.h>
 
-#include "../concordia.h"
 #include "./c_internal.h"
 
-#define C_FORMAT_NUMBER          1
-#define C_IDENTIFIER_LENGTH_MAX  PROTEUS_PLUGIN_IDENTIFIER_LENGTH_MAX
-#define C_FAULT_CAPACITY         512U
-#define C_SEVERITY_BREAKS        "breaks"
-#define C_SEVERITY_WARNS         "warns"
-#define C_PATH_PART_HERE         "."
-#define C_PATH_PART_PARENT       ".."
+#define C_FAULT_FORMAT      "the format number \"concordia\" is not 1"
+#define C_FAULT_LEAVES      "\" leaves the package directory"
+#define C_FAULT_NO_DIGEST   "\" has no SHA-256 digest"
+#define C_FAULT_WRONG_FORM  "\" has the wrong form"
+#define C_FAULT_PATH_BEFORE "the path \""
+#define C_FAULT_UNKNOWN     "unknown member \""
+#define C_FAULT_ABSENT      "there is no \""
+#define C_FAULT_NOT_OBJECT  "concordia.json is not an object"
+#define C_FAULT_NOT_AMONG   "\" is not among \"files\""
+#define C_QUOTE             "\""
+
+#define C_FORMAT_NUMBER         1
+#define C_IDENTIFIER_LENGTH_MAX PROTEUS_PLUGIN_IDENTIFIER_LENGTH_MAX
+#define C_SEVERITY_BREAKS       "breaks"
+#define C_SEVERITY_WARNS        "warns"
+#define C_PATH_PART_HERE        "."
+#define C_PATH_PART_PARENT      ".."
 
 typedef enum CMemberKind {
   CMK_FORMAT,     /* the format number */
@@ -39,15 +49,11 @@ static const CMember c_reference_members[] = {
 static const CMember c_provision_members[] = {
     {"name", CMK_IDENTIFIER, TRUE, NULL}, {"exclusive", CMK_BOOLEAN, FALSE, NULL}, {NULL, CMK_STRING, FALSE, NULL}};
 
-static const CMember c_incompatibility_members[] = {{C_MEMBER_ID, CMK_IDENTIFIER, TRUE, NULL},
-                                                    {C_MEMBER_VERSION, CMK_VERSION, TRUE, NULL},
-                                                    {"severity", CMK_SEVERITY, TRUE, NULL},
-                                                    {"parties", CMK_OBJECTS, TRUE, c_reference_members},
-                                                    {"reason", CMK_STRING, TRUE, NULL},
-                                                    {NULL, CMK_STRING, FALSE, NULL}};
+static const CMember c_incompatibility_members[] = {{C_MEMBER_ID, CMK_IDENTIFIER, TRUE, NULL}, {C_MEMBER_VERSION, CMK_VERSION, TRUE, NULL},
+                                                    {"severity", CMK_SEVERITY, TRUE, NULL},    {"parties", CMK_OBJECTS, TRUE, c_reference_members},
+                                                    {"reason", CMK_STRING, TRUE, NULL},        {NULL, CMK_STRING, FALSE, NULL}};
 
-static const CMember c_hook_members[] = {
-    {"point", CMK_STRING, TRUE, NULL}, {"replaces", CMK_BOOLEAN, FALSE, NULL}, {NULL, CMK_STRING, FALSE, NULL}};
+static const CMember c_hook_members[] = {{"point", CMK_STRING, TRUE, NULL}, {"replaces", CMK_BOOLEAN, FALSE, NULL}, {NULL, CMK_STRING, FALSE, NULL}};
 
 static const CMember c_manifest_members[] = {{"concordia", CMK_FORMAT, TRUE, NULL},
                                              {C_MEMBER_ID, CMK_IDENTIFIER, TRUE, NULL},
@@ -109,7 +115,7 @@ static const char *c_manifest_value_check(NexusDataArena *arena, const NexusJson
   switch (member->kind) {
   case CMK_FORMAT:
     if (value->kind != NJK_NUMBER || value->integer != C_FORMAT_NUMBER) {
-      return "the format number \"concordia\" is not 1";
+      return C_FAULT_FORMAT;
     }
 
     return NULL;
@@ -161,11 +167,11 @@ static const char *c_manifest_value_check(NexusDataArena *arena, const NexusJson
 
     for (i = 0U; is_valid && i < value->count; i++) {
       if (!c_manifest_path_is_inside(value->keys[i])) {
-        return c_text_join(arena, "the path \"", value->keys[i], "\" leaves the package directory");
+        return c_text_join(arena, C_FAULT_PATH_BEFORE, value->keys[i], C_FAULT_LEAVES);
       }
 
-      if (value->items[i]->kind != NJK_STRING || !nexus_hash_digest_parse(value->items[i]->text, digest, sizeof(digest))) {
-        return c_text_join(arena, "\"", value->keys[i], "\" has no SHA-256 digest");
+      if (value->items[i]->kind != NJK_STRING || !nexus_hash_digest_parse(value->items[i]->text, digest, NEXUS_SIZEOF(digest))) {
+        return c_text_join(arena, C_QUOTE, value->keys[i], C_FAULT_NO_DIGEST);
       }
     }
 
@@ -174,7 +180,7 @@ static const char *c_manifest_value_check(NexusDataArena *arena, const NexusJson
     NEXUS_PROGRAM_PANIC("unknown CMemberKind %u", (uint32)member->kind);
   }
 
-  return is_valid ? NULL : c_text_join(arena, "\"", member->name, "\" has the wrong form");
+  return is_valid ? NULL : c_text_join(arena, C_QUOTE, member->name, C_FAULT_WRONG_FORM);
 }
 
 static const char *c_manifest_object_check(NexusDataArena *arena, const NexusJson *object, const CMember *members) {
@@ -191,7 +197,7 @@ static const char *c_manifest_object_check(NexusDataArena *arena, const NexusJso
     }
 
     if (member->name == NULL) {
-      return c_text_join(arena, "unknown member \"", object->keys[i], "\"");
+      return c_text_join(arena, C_FAULT_UNKNOWN, object->keys[i], C_QUOTE);
     }
   }
 
@@ -200,7 +206,7 @@ static const char *c_manifest_object_check(NexusDataArena *arena, const NexusJso
 
     if (value == NULL) {
       if (member->is_required) {
-        return c_text_join(arena, "there is no \"", member->name, "\"");
+        return c_text_join(arena, C_FAULT_ABSENT, member->name, C_QUOTE);
       }
 
       continue;
@@ -218,7 +224,7 @@ static const char *c_manifest_object_check(NexusDataArena *arena, const NexusJso
 
 const char *c_manifest_check(NexusDataArena *arena, const NexusJson *manifest) {
   if (manifest->kind != NJK_OBJECT) {
-    return "concordia.json is not an object";
+    return C_FAULT_NOT_OBJECT;
   }
 
   return c_manifest_object_check(arena, manifest, c_manifest_members);
@@ -244,7 +250,7 @@ const char *c_manifest_references_check(NexusDataArena *arena, const NexusJson *
     }
 
     if (file == file_count) {
-      return c_text_join(arena, "\"", named, "\" is not among \"files\"");
+      return c_text_join(arena, C_QUOTE, named, C_FAULT_NOT_AMONG);
     }
   }
 

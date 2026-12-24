@@ -1,6 +1,5 @@
 #include <nexus.h>
 
-#include "../concordia.h"
 #include "./c_internal.h"
 
 /* What the walk of one directory gathers. */

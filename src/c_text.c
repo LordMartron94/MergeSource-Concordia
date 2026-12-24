@@ -1,6 +1,5 @@
 #include <nexus.h>
 
-#include "../concordia.h"
 #include "./c_internal.h"
 
 const char *c_text_join(NexusDataArena *arena, const char *before, const char *middle, const char *after) {
