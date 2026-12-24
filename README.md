@@ -1,1 +1,103 @@
-# concordia
+# Concordia
+
+Concordia is a C library for applications that load packages: plugins and
+content-only mods. A package is a directory with a manifest, `concordia.json`,
+that lists every other file by its SHA-256, under one Ed25519 signature. An
+application adds packages to a catalog, and Concordia says of each one it
+refuses why.
+
+So far it seals content-only packages, verifies packages into a catalog and
+words each issue as a sentence. Planning, profiles, proposals, starting plugins
+and patched data are declared in `concordia.h` and not built yet.
+
+Linux only, with GCC or Clang.
+
+## Quickstart
+
+After [building](#dependencies-and-build), make a signing key, which is 32 random
+bytes that only you can read, and a package:
+
+```sh
+(umask 077 && head -c 32 /dev/urandom > author.seed)
+mkdir -p packages/hello
+echo '{"concordia": 1, "id": "com.me.hello", "name": "Hello", "version": "1.0.0"}' \
+  > packages/hello/concordia.json
+echo 'Hello' > packages/hello/greeting.txt
+```
+
+Seal it, then list the directory with the public half of the key and the
+identifiers you let that key sign:
+
+```sh
+build/concordia/concordia_seal packages/hello author.seed
+build/concordia/concordia_list_packages_example packages \
+  "$(build/concordia/concordia_seal --public-key author.seed)" "com.me.*"
+```
+
+It prints `com.me.hello 1.0.0`. Change a byte of `greeting.txt` and run the
+second command again: it says why the package was rejected.
+
+## Using it
+
+```c
+ConcordiaTrust    trust   = {&signer, 1U, FALSE};
+ConcordiaCatalog *catalog = concordia_catalog_create(&arena);
+NexusError       *error   = concordia_catalog_directory_add(catalog, &directory, &trust);
+```
+
+The error is for what stops the whole call, such as an unreadable directory. A
+problem with one package is an issue in `concordia_catalog_issues_get`, and the
+others are added. `concordia.h` describes the package format and every
+function.
+
+## Dependencies and build
+
+Concordia uses [Nexus](https://github.com/LordMartron94/MergeSource-Nexus)
+(files, JSON, hashing, signatures),
+[Proteus](https://github.com/LordMartron94/MergeSource-Proteus) (plugins) and
+[Ordo](https://github.com/LordMartron94/MergeSource-Ordo) (ordering and
+solving). Proteus uses [Echo](https://github.com/LordMartron94/MergeSource-Echo)
+(logging). Nexus fetches stb, xxHash, BLAKE3 and Argon2 during configuration, so
+the first configure needs network access.
+
+On Debian 12, run `sudo apt install build-essential cmake git libssl-dev`.
+Other Linux systems need C and C++ compilers, CMake 3.20+, Git and OpenSSL 3
+development files.
+
+Start in a new directory containing this checkout named `concordia`, and clone
+the others beside it:
+
+```sh
+git clone --branch public https://github.com/LordMartron94/MergeSource-Nexus.git nexus
+git clone --branch public https://github.com/LordMartron94/MergeSource-Echo.git echo
+git clone --branch public https://github.com/LordMartron94/MergeSource-Proteus.git proteus
+git clone --branch public https://github.com/LordMartron94/MergeSource-Ordo.git ordo
+```
+
+Save this as `CMakeLists.txt` in the same parent directory:
+
+```cmake
+cmake_minimum_required(VERSION 3.20)
+project(BuildConcordia LANGUAGES C)
+include(CTest)
+add_subdirectory(nexus)
+add_subdirectory(echo)
+add_subdirectory(proteus)
+add_subdirectory(ordo)
+add_subdirectory(concordia)
+```
+
+Build and test from that directory:
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
+cmake --build build --parallel 4
+ctest --test-dir build -R concordia --output-on-failure
+```
+
+CMake consumers link `Concordia::Concordia`. `concordia_seal` is built unless
+`CONCORDIA_BUILD_TOOLS` is `OFF`.
+
+## Licence
+
+MIT. See [LICENSE](LICENSE).

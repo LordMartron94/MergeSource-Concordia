@@ -1,0 +1,172 @@
+#include <nexus.h>
+
+#include "../concordia.h"
+#include "./c_internal.h"
+
+#define C_CATALOG_VERSION "version "
+#define C_CATALOG_IN      " in "
+#define C_CATALOG_IGNORED " is ignored and the copy in "
+#define C_CATALOG_KEPT    " is kept"
+
+struct ConcordiaCatalog {
+  NexusDataArena *arena;
+
+  CPackage **packages;
+  uint32     package_count;
+  uint32     package_capacity;
+
+  ConcordiaIssue *issues;
+  uint32          issue_count;
+  uint32          issue_capacity;
+};
+
+static void c_catalog_issue_add(ConcordiaCatalog *catalog, ConcordiaIssueKind kind, const char *package, const char *detail) {
+  ConcordiaIssue issue;
+
+  nexus_memory_bytes_clear(&issue, NEXUS_SIZEOF(issue));
+  issue.kind    = kind;
+  issue.package = package;
+  issue.detail  = detail;
+  c_list_append(catalog->arena, (void **)&catalog->issues, &catalog->issue_count, &catalog->issue_capacity, &issue, NEXUS_SIZEOF(issue));
+}
+
+/* Summary: says which copy of a version is ignored and which is kept. */
+static const char *c_catalog_duplicate_describe(NexusDataArena *arena, const ConcordiaPackage *kept, const ConcordiaPackage *ignored) {
+  const char *described;
+
+  described = c_text_join(arena, C_CATALOG_VERSION, nexus_json_member_text_get(ignored->manifest, C_MEMBER_VERSION), C_CATALOG_IN);
+  described = c_text_join(arena, described, ignored->directory, C_CATALOG_IGNORED);
+
+  return c_text_join(arena, described, kept->directory, C_CATALOG_KEPT);
+}
+
+ConcordiaCatalog *concordia_catalog_create(NexusDataArena *arena) {
+  ConcordiaCatalog *catalog;
+
+  NEXUS_PROGRAM_PRECONDITION(arena != NULL, "concordia_catalog_create: NULL arena");
+
+  catalog        = (ConcordiaCatalog *)nexus_data_arena_allocate(arena, NEXUS_SIZEOF(*catalog));
+  catalog->arena = arena;
+
+  return catalog;
+}
+
+NexusError *concordia_catalog_package_add(ConcordiaCatalog *catalog, const NexusPath *directory, const ConcordiaTrust *trust) {
+  const ConcordiaPackage *added;
+  NexusError             *error;
+  CVerification           verification;
+  uint32                  i;
+
+  NEXUS_PROGRAM_PRECONDITION(catalog != NULL && directory != NULL && trust != NULL, "concordia_catalog_package_add: NULL argument");
+  NEXUS_PROGRAM_PRECONDITION(trust->signer_count == 0U || trust->signers != NULL, "concordia_catalog_package_add: NULL signers");
+
+  for (i = 0U; i < trust->signer_count; i++) {
+    NEXUS_PROGRAM_PRECONDITION(trust->signers[i].identifiers != NULL && trust->signers[i].identifiers[0] != '\0',
+                               "concordia_catalog_package_add: a signer without identifiers");
+  }
+
+  error = c_package_verify(catalog->arena, directory, trust, &verification);
+
+  if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
+    return error;
+  }
+
+  if (verification.package == NULL) {
+    c_catalog_issue_add(catalog, verification.kind,
+                        verification.identifier != NULL ? verification.identifier : c_text_join(catalog->arena, "", directory->buffer, ""),
+                        verification.detail);
+
+    return NEXUS_PROGRAM_ERROR_SUCCESS();
+  }
+
+  added = &verification.package->package;
+
+  for (i = 0U; i < catalog->package_count; i++) {
+    const ConcordiaPackage *kept = &catalog->packages[i]->package;
+
+    if (kept->version == added->version && nexus_strings_string_equals(kept->identifier, added->identifier)) {
+      c_catalog_issue_add(catalog, CIK_DUPLICATE, added->identifier, c_catalog_duplicate_describe(catalog->arena, kept, added));
+
+      return NEXUS_PROGRAM_ERROR_SUCCESS();
+    }
+  }
+
+  c_list_append(catalog->arena, (void **)&catalog->packages, &catalog->package_count, &catalog->package_capacity, (const void *)&verification.package,
+                NEXUS_SIZEOF(CPackage *));
+
+  return NEXUS_PROGRAM_ERROR_SUCCESS();
+}
+
+NexusError *concordia_catalog_directory_add(ConcordiaCatalog *catalog, const NexusPath *directory, const ConcordiaTrust *trust) {
+  NexusDataArena scratch;
+  NexusPath      package_path;
+  CFiles         entries;
+  NexusError    *error;
+  uint32         i;
+
+  NEXUS_PROGRAM_PRECONDITION(catalog != NULL && directory != NULL && trust != NULL, "concordia_catalog_directory_add: NULL argument");
+
+  nexus_data_arena_initialize(&scratch);
+  error = c_files_collect(&scratch, directory, FALSE, &entries);
+
+  for (i = 0U; error->code == GLOBAL_NEXUS_ERROR_SUCCESS && i < entries.count; i++) {
+    if (entries.items[i].type == NPT_DIRECTORY) {
+      package_path = *directory;
+      nexus_filesystem_path_join(&package_path, entries.items[i].path);
+      error = concordia_catalog_package_add(catalog, &package_path, trust);
+    }
+  }
+
+  nexus_data_arena_release(&scratch);
+
+  return error;
+}
+
+uint32 concordia_catalog_package_count(const ConcordiaCatalog *catalog) {
+  NEXUS_PROGRAM_PRECONDITION(catalog != NULL, "concordia_catalog_package_count: NULL catalog");
+
+  return catalog->package_count;
+}
+
+const ConcordiaPackage *concordia_catalog_package_get(const ConcordiaCatalog *catalog, uint32 index) {
+  NEXUS_PROGRAM_PRECONDITION(catalog != NULL && index < catalog->package_count, "concordia_catalog_package_get: no such package");
+
+  return &catalog->packages[index]->package;
+}
+
+const ConcordiaPackage *concordia_catalog_package_find(const ConcordiaCatalog *catalog, const char *identifier, const char *version) {
+  const ConcordiaPackage *found  = NULL;
+  NexusSemanticVersion    wanted = 0U;
+  uint32                  i;
+
+  NEXUS_PROGRAM_PRECONDITION(catalog != NULL && identifier != NULL, "concordia_catalog_package_find: NULL argument");
+
+  if (version != NULL && !c_version_parse(version, &wanted)) {
+    return NULL;
+  }
+
+  for (i = 0U; i < catalog->package_count; i++) {
+    const ConcordiaPackage *package = &catalog->packages[i]->package;
+
+    if (!nexus_strings_string_equals(package->identifier, identifier) || (version != NULL && package->version != wanted)) {
+      continue;
+    }
+
+    if (found == NULL || package->version > found->version) {
+      found = package;
+    }
+  }
+
+  return found;
+}
+
+ConcordiaIssues concordia_catalog_issues_get(const ConcordiaCatalog *catalog) {
+  ConcordiaIssues issues;
+
+  NEXUS_PROGRAM_PRECONDITION(catalog != NULL, "concordia_catalog_issues_get: NULL catalog");
+
+  issues.items = catalog->issues;
+  issues.count = catalog->issue_count;
+
+  return issues;
+}

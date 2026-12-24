@@ -1,0 +1,492 @@
+/*
+Summary: Concordia manages packages (plugins and content-only mods) on top of
+  Proteus: it reads their manifests, plans which load and in what order,
+  proposes fixes, starts plugins, and computes patched data with its history.
+Description:
+  A function returning NexusError* fails only as a whole (an unreadable
+  directory, a bad profile, I/O). A problem with one package is never an error:
+  it is a ConcordiaIssue. Everything returned lives in the arena given to the
+  object's create function, until the caller releases it, and returned pointers
+  are read-only. Nothing is thread-safe: serialize all use of one catalog and
+  what is made from it.
+  Built so far: sealing content-only packages, the catalog of package
+  directories and its issues, and concordia_issue_format. The other
+  declarations have no definition yet, so calling one fails to link.
+Layer: above Nexus, Proteus and Ordo.
+Errors:
+  "asserts" in this file means a Nexus precondition: it halts a developer build
+  and is compiled out otherwise.
+*/
+#pragma once
+
+#include <nexus.h>
+#include <proteus.h>
+
+/* ---------------------------------------------------------------------------- */
+/* PACKAGES                                                                     */
+/* ---------------------------------------------------------------------------- */
+
+/*
+A package is a directory:
+  concordia.json   the manifest
+  concordia.sig    the 64-byte Ed25519 signature of concordia.json; absent for
+                   an unsigned package
+  anything else    a regular file listed with its SHA-256 in the manifest
+Manifest:
+  {
+    "concordia": 1,
+    "id": "alice.magic", "name": "Alice's Magic", "version": "1.2.0",
+    "binary": "magic.so",
+    "requires": [ {"id": "base", "version": ">=1.0.0 <2.0.0"} ],
+    "uses":     [ {"id": "bob.ui", "version": "^2.0.0"} ],
+    "after": ["carol.tweaks"], "before": [],
+    "provides": [ {"name": "inventory-ui", "exclusive": true} ],
+    "incompatibilities": [ {"id": "alice.magic.spell-slots", "version": "1.0.0",
+        "severity": "breaks",
+        "parties": [ {"id": "alice.magic", "version": "*"},
+                     {"id": "dan.spells", "version": "^3.0.0"} ],
+        "reason": "Both rewrite spell slots."} ],
+    "resolves": [ {"id": "eve.other-clash", "version": "^1.0.0"} ],
+    "patches": ["patches/spells.json"],
+    "declares": ["magic.cast"],
+    "hooks": [ {"point": "combat.damage", "replaces": false} ],
+    "interfaces": { ... },
+    "files": { "patches/spells.json": "<64 hexadecimal characters>" }
+  }
+"concordia", "id", "name" and "version" are required and every other member is
+optional; an unknown member rejects the file. "id" has at most 127 bytes.
+"version" is three numbers, each at most 65535. "severity" is "breaks" or
+"warns", and an incompatibility needs all five of its members. "binary" is
+absent from a content-only package. "uses" orders a package after another if
+it is present. "declares" lists the hook points a plugin owns.
+"interfaces" and "files" are written by concordia_package_seal, never by hand.
+"binary" and every entry of "patches" are among "files". A path in "files" uses
+"/" and has no empty, "." or ".." part.
+Patch file: a JSON array of
+  {"op": "add-record"|"remove-record"|"set"|"add"|"multiply"|"remove",
+   "type": "weapon", "record": "base.iron-sword", "field": "damage",
+   "value": 12}
+*/
+
+/*
+Summary: ConcordiaSigner is one author's key and what it may sign.
+Ownership: identifiers is borrowed for the call that reads the signer.
+*/
+typedef struct ConcordiaSigner {
+  byte        public_key[NEXUS_SIGNATURE_ED25519_PUBLIC_KEY_SIZE];
+  const char *identifiers; /* exact identifier or namespace, matched as Proteus matches a trusted signer's */
+} ConcordiaSigner;
+
+/*
+Summary: ConcordiaTrust says which packages are accepted. Zeroed, it accepts
+  none.
+Description:
+  A package is signed by a signer when the signature verifies under its key and
+  its identifiers cover the package's identifier. A signature that no such
+  signer made is refused, also with allow_unsigned, which only accepts a
+  package that has no concordia.sig.
+Ownership: signers is borrowed for the call that reads the trust.
+*/
+typedef struct ConcordiaTrust {
+  const ConcordiaSigner *signers;
+  uint32                 signer_count;
+  boolean                allow_unsigned;
+} ConcordiaTrust;
+
+/*
+Summary: registers the same signers with the loader, and unsigned admission when allowed.
+*/
+extern NEXUS_NODISCARD NexusError *concordia_trust_loader_apply(const ConcordiaTrust *trust, PPluginLoader *loader);
+
+/*
+Summary: ConcordiaPackage is one verified package in a catalog.
+Fields:
+  directory  resolved; NULL for a package added from memory
+  manifest   dependencies, provides, incompatibilities, hooks, interfaces
+*/
+typedef struct ConcordiaPackage {
+  const char          *identifier;
+  const char          *name;
+  NexusSemanticVersion version;
+  const char          *directory; /* NULL for a package added from memory */
+  boolean              has_binary;
+  boolean              is_signed;
+  const NexusJson     *manifest; /* dependencies, provides, incompatibilities, hooks, interfaces */
+} ConcordiaPackage;
+
+/*
+Summary: ConcordiaCatalog holds every installed package, possibly several
+  versions of one identifier.
+*/
+typedef struct ConcordiaCatalog ConcordiaCatalog;
+
+/*
+Summary: concordia_catalog_create makes an empty catalog.
+Returns: the catalog.
+Ownership: the catalog and all it holds live in the arena, which is borrowed
+  until the caller releases it. There is no destroy.
+Errors: a NULL arena asserts.
+*/
+extern ConcordiaCatalog *concordia_catalog_create(NexusDataArena *arena);
+/*
+Summary: concordia_catalog_package_add verifies one package directory and adds it.
+Description:
+  A refused package becomes a catalog issue and the call succeeds. Refused are
+  a malformed manifest, a signature no covering signer made, no signature
+  without allow_unsigned, a file that differs from its hash, is missing or is
+  not listed, a link or a special file in the directory, a path that leaves it,
+  and a second copy of an identifier and version (the first added is kept).
+  What was verified is kept: a later change to the files does not change what
+  the catalog holds.
+Params:
+  directory  borrowed; may itself be a link to the package
+  trust      borrowed
+Errors:
+  NULL arguments, NULL signers with a signer_count, and a signer with NULL or
+  empty identifiers assert. An unreadable directory or an I/O failure is
+  returned, and nothing is added.
+*/
+extern NEXUS_NODISCARD NexusError *concordia_catalog_package_add(ConcordiaCatalog *catalog, const NexusPath *directory, const ConcordiaTrust *trust);
+/*
+Summary: concordia_catalog_directory_add adds each subdirectory as a package.
+Description:
+  In the order of their names' bytes, as concordia_catalog_package_add does.
+  Anything else in the directory, a link included, is passed over.
+Errors:
+  As concordia_catalog_package_add. On an error, the packages before the one
+  that failed stay added.
+*/
+extern NEXUS_NODISCARD NexusError *concordia_catalog_directory_add(ConcordiaCatalog *catalog, const NexusPath *directory,
+                                                                   const ConcordiaTrust *trust);
+/*
+Summary: a package the application itself supplies, typically its base data. Trusted. patches_json may be NULL. Both are copied.
+*/
+extern NEXUS_NODISCARD NexusError *concordia_catalog_memory_add(ConcordiaCatalog *catalog, const char *manifest_json, const char *patches_json);
+/*
+Summary: concordia_catalog_package_count counts the added packages.
+Returns: the count.
+Errors: a NULL catalog asserts.
+*/
+extern uint32 concordia_catalog_package_count(const ConcordiaCatalog *catalog);
+/*
+Summary: concordia_catalog_package_get gives a package by its place in the order
+  of adding.
+Returns: the package, at the same address for the arena's life.
+Errors: a NULL catalog or an index out of range asserts.
+*/
+extern const ConcordiaPackage *concordia_catalog_package_get(const ConcordiaCatalog *catalog, uint32 index);
+
+/*
+Summary: concordia_catalog_package_find finds a package by identifier and
+  version.
+Returns: the newest installed version when version is NULL, and NULL when there
+  is none, also for a version that is not three numbers.
+Errors: a NULL catalog or identifier asserts.
+*/
+extern const ConcordiaPackage *concordia_catalog_package_find(const ConcordiaCatalog *catalog, const char *identifier, const char *version);
+/*
+Summary: the user's own unsealed packages: each subdirectory is trusted without a signature or hashes. Order them like any package.
+*/
+extern NEXUS_NODISCARD NexusError *concordia_catalog_local_add(ConcordiaCatalog *catalog, const NexusPath *directory);
+/*
+Summary: writes a manifest for a new, empty local package.
+*/
+extern NEXUS_NODISCARD NexusError *concordia_package_local_create(const NexusPath *directory, const char *identifier);
+/*
+Summary: reads a package's files again after they changed.
+*/
+extern NEXUS_NODISCARD NexusError *concordia_catalog_package_reload(ConcordiaCatalog *catalog, const char *identifier);
+
+/*
+Summary: concordia_package_seal fills in "files" and "interfaces" and signs.
+Description:
+  It rewrites concordia.json, without the layout the author gave it, and writes
+  concordia.sig. So far it seals content-only packages alone.
+Params:
+  proteus      may be NULL for a content-only package
+  directory    borrowed
+  private_key  the signer's 32-byte seed; borrowed
+Errors:
+  A NULL directory or private_key asserts. Returns
+  NEXUS_JSON_ERROR_REFUSED for a manifest that concordia_catalog_package_add
+  would reject and for one with a binary, NEXUS_FILESYSTEM_ERROR_NOT_REGULAR_FILE
+  for a link or a special file in the directory, and an OS error for I/O.
+  Nothing is written when the package is refused.
+*/
+extern NEXUS_NODISCARD NexusError *concordia_package_seal(ProteusRuntime *proteus, const NexusPath *directory,
+                                                          const byte private_key[NEXUS_SIGNATURE_ED25519_PRIVATE_KEY_SIZE]);
+
+/* ---------------------------------------------------------------------------- */
+/* ISSUES                                                                       */
+/* ---------------------------------------------------------------------------- */
+
+/*
+Summary: ConcordiaIssueKind says what is wrong with a package.
+*/
+
+typedef enum ConcordiaIssueKind {
+  CIK_REJECTED_MANIFEST,
+  CIK_UNTRUSTED,
+  CIK_DUPLICATE,
+  CIK_MISSING_REQUIREMENT,
+  CIK_WRONG_VERSION, /* a warning when it is only used */
+  CIK_CYCLE,
+  CIK_INCOMPATIBLE,
+  CIK_PROVIDER_UNCHOSEN,
+  CIK_FIELD_SET_TWICE,
+  CIK_INVALID_PATCH,
+  CIK_HOOK_REPLACED_TWICE,
+  CIK_REQUIREMENT_LEFT_OUT,
+  CIK_LOAD_FAILED
+} ConcordiaIssueKind;
+
+/*
+Summary: ConcordiaIssue is one problem with one package.
+Description:
+  package is the package's identifier, or its directory when its manifest gives
+  none. other is the second package or the name concerned: the requirement, the
+  provided name, or the earlier of two packages that set a field or replace a
+  hook point, of which package is the later.
+*/
+typedef struct ConcordiaIssue {
+  ConcordiaIssueKind kind;
+  boolean            is_warning;    /* FALSE: the package is left out */
+  boolean            is_overridden; /* the profile overrode it; nothing was left out */
+  const char        *package;
+  const char        *other;      /* may be NULL */
+  const char *const *candidates; /* CIK_PROVIDER_UNCHOSEN: every provider */
+  uint32             candidate_count;
+  const char        *incompatibility; /* may be NULL */
+  const char        *resolved_by;     /* the package that resolved it, or NULL */
+  const char        *detail;          /* reason or constraint, human readable */
+  const char        *cause;           /* root package when left out because of another */
+} ConcordiaIssue;
+
+/*
+Summary: ConcordiaIssues is a list of issues, oldest first.
+*/
+typedef struct ConcordiaIssues {
+  const ConcordiaIssue *items;
+  uint32                count;
+} ConcordiaIssues;
+
+/*
+Summary: concordia_catalog_issues_get gives every package refused so far.
+Returns: the issues as they are now; a later add does not change the list.
+Errors: a NULL catalog asserts.
+*/
+extern ConcordiaIssues concordia_catalog_issues_get(const ConcordiaCatalog *catalog);
+/*
+Summary: concordia_issue_format says an issue as one sentence for a person.
+Returns: the sentence, in the arena.
+Errors: a NULL arena, issue or issue->package and an unknown kind assert or panic.
+*/
+extern const char *concordia_issue_format(NexusDataArena *arena, const ConcordiaIssue *issue);
+
+/* ---------------------------------------------------------------------------- */
+/* PROFILE                                                                      */
+/* ---------------------------------------------------------------------------- */
+
+/* The user's choices are plain data: a zeroed profile is valid and empty. */
+
+typedef struct ConcordiaReference {
+  const char *identifier;
+  const char *version; /* NULL: the newest installed */
+} ConcordiaReference;
+
+typedef enum ConcordiaOverrideKind {
+  COK_IGNORE_INCOMPATIBILITY, /* subject: incompatibility id */
+  COK_IGNORE_VERSION,         /* subject: package whose requirement's version range is ignored; other: the requirement */
+  COK_IGNORE_RESOLVER,        /* subject: package whose "resolves" is switched off */
+  COK_CHOOSE_PROVIDER,        /* subject: provided name; other: package */
+  COK_ORDER_AFTER             /* subject loads after other */
+} ConcordiaOverrideKind;
+
+typedef struct ConcordiaOverride {
+  ConcordiaOverrideKind kind;
+  const char           *subject;
+  const char           *other;
+} ConcordiaOverride;
+
+typedef struct ConcordiaProfile {
+  const char               *name;
+  const ConcordiaReference *enabled;
+  uint32                    enabled_count;
+  const ConcordiaOverride  *overrides;
+  uint32                    override_count;
+} ConcordiaProfile;
+
+/* A missing file is not an error: the profile is empty and *out_found FALSE. */
+extern NEXUS_NODISCARD NexusError *concordia_profile_read(NexusDataArena *arena, const NexusPath *path, ConcordiaProfile *out_profile,
+                                                          boolean *out_found);
+extern NEXUS_NODISCARD NexusError *concordia_profile_write(const NexusPath *path, const ConcordiaProfile *profile);
+
+/* Edits that copy the arrays into the arena. Enabling an enabled identifier changes its version; adding an override twice is once. */
+extern void concordia_profile_enable(NexusDataArena *arena, ConcordiaProfile *profile, const char *identifier, const char *version);
+extern void concordia_profile_disable(NexusDataArena *arena, ConcordiaProfile *profile, const char *identifier);
+extern void concordia_profile_override_add(NexusDataArena *arena, ConcordiaProfile *profile, const ConcordiaOverride *override);
+extern void concordia_profile_override_remove(NexusDataArena *arena, ConcordiaProfile *profile, const ConcordiaOverride *override);
+/* The override that would silence this issue; FALSE when none can. */
+extern boolean concordia_issue_override_get(const ConcordiaIssue *issue, ConcordiaOverride *out_override);
+
+/* ---------------------------------------------------------------------------- */
+/* PLAN                                                                         */
+/* ---------------------------------------------------------------------------- */
+
+/* What loads and in which order. Planning reads nothing further and runs no plugin code. */
+
+typedef struct ConcordiaPlan {
+  const uint32   *order; /* catalog indices, first to load first */
+  uint32          count;
+  ConcordiaIssues issues; /* the catalog's issues included */
+} ConcordiaPlan;
+
+extern const ConcordiaPlan *concordia_plan_compute(NexusDataArena *arena, const ConcordiaCatalog *catalog, const ConcordiaProfile *profile);
+
+/* ---------------------------------------------------------------------------- */
+/* PROPOSAL                                                                     */
+/* ---------------------------------------------------------------------------- */
+
+/* A changed profile under which everything holds, chosen by Ordo's solver. Never applied by itself. */
+
+typedef enum ConcordiaProposalStatus {
+  CPS_UNCHANGED, /* the profile already holds */
+  CPS_PROPOSED,
+  CPS_IMPOSSIBLE, /* issues say why */
+  CPS_GAVE_UP     /* the step limit was reached */
+} ConcordiaProposalStatus;
+
+typedef enum ConcordiaChangeKind {
+  CCK_ENABLE,
+  CCK_DISABLE,
+  CCK_VERSION,
+  CCK_PROVIDER,
+  CCK_OVERRIDE
+} ConcordiaChangeKind;
+
+typedef struct ConcordiaChange {
+  ConcordiaChangeKind kind;
+  const char         *subject;
+  const char         *from; /* may be NULL */
+  const char         *to;   /* may be NULL */
+} ConcordiaChange;
+
+/* What a proposal may do besides enabling packages, choosing versions and providers. */
+#define CONCORDIA_PROPOSE_DISABLE 0x1U
+#define CONCORDIA_PROPOSE_IGNORE  0x2U
+
+typedef struct ConcordiaProposalOptions {
+  uint64 step_limit; /* 0: a default */
+  uint32 allowed;    /* CONCORDIA_PROPOSE_* */
+} ConcordiaProposalOptions;
+
+typedef struct ConcordiaProposal {
+  ConcordiaProposalStatus status;
+  ConcordiaProfile        profile; /* CPS_PROPOSED only */
+  const ConcordiaChange  *changes; /* how it differs from the given profile */
+  uint32                  change_count;
+  ConcordiaIssues         issues;
+} ConcordiaProposal;
+
+/* options may be NULL. */
+extern const ConcordiaProposal *concordia_proposal_compute(NexusDataArena *arena, const ConcordiaCatalog *catalog, const ConcordiaProfile *profile,
+                                                           const ConcordiaProposalOptions *options);
+
+/* ---------------------------------------------------------------------------- */
+/* SESSION                                                                      */
+/* ---------------------------------------------------------------------------- */
+
+/* The planned packages, started. */
+
+typedef struct ConcordiaSession ConcordiaSession;
+
+/*
+The application has created loader, set its trust rules and offered its interfaces. Each plugin is admitted, checked against
+its manifest (hash and interfaces), connected to the plugins it requires or uses, then started, in plan order. A failure skips
+that package and its dependents and becomes a session issue. journal (may be NULL) is written before each start.
+*/
+extern NEXUS_NODISCARD NexusError *concordia_session_start(const ConcordiaCatalog *catalog, const ConcordiaPlan *plan, PPluginLoader *loader,
+                                                           const NexusPath *journal, ConcordiaSession **out_session);
+extern ConcordiaIssues             concordia_session_issues_get(const ConcordiaSession *session);
+/* NULL when that package did not start or has no binary. For binding the plugin's exports to the host. */
+extern PPlugin *concordia_session_plugin_get(const ConcordiaSession *session, const char *identifier);
+/* Unloads in reverse order. */
+extern NEXUS_NODISCARD NexusError *concordia_session_stop(ConcordiaSession *session);
+/* The package that was starting when the last run died, or NULL. */
+extern NEXUS_NODISCARD NexusError *concordia_journal_read(NexusDataArena *arena, const NexusPath *journal, const char **out_identifier);
+
+/* ---------------------------------------------------------------------------- */
+/* DATA                                                                         */
+/* ---------------------------------------------------------------------------- */
+
+/* The patches of the planned packages, applied in order, with history. Needs no session. */
+
+typedef struct ConcordiaData ConcordiaData;
+
+typedef enum ConcordiaOperation {
+  COP_ADD_RECORD,
+  COP_REMOVE_RECORD,
+  COP_SET,
+  COP_ADD,
+  COP_MULTIPLY,
+  COP_REMOVE
+} ConcordiaOperation;
+
+/* session may be NULL (tools). With one, packages that failed to start do not patch. */
+extern ConcordiaData  *concordia_data_compute(NexusDataArena *arena, const ConcordiaCatalog *catalog, const ConcordiaPlan *plan,
+                                              const ConcordiaSession *session);
+extern ConcordiaIssues concordia_data_issues_get(const ConcordiaData *data);
+extern uint32          concordia_data_type_count(const ConcordiaData *data);
+extern const char     *concordia_data_type_get(const ConcordiaData *data, uint32 index);
+extern uint32          concordia_data_record_count(const ConcordiaData *data, const char *type);
+extern const char     *concordia_data_record_name_get(const ConcordiaData *data, const char *type, uint32 index);
+/* After all patches; NULL when there is none. */
+extern const NexusJson *concordia_data_record_get(const ConcordiaData *data, const char *type, const char *record);
+extern const NexusJson *concordia_data_field_get(const ConcordiaData *data, const char *type, const char *record, const char *field);
+
+typedef struct ConcordiaStep {
+  const char        *package;
+  const char        *patch_file; /* relative to the package; NULL for a memory package */
+  uint32             index;      /* of the operation in that file */
+  ConcordiaOperation operation;
+  const NexusJson   *operand;
+  const NexusJson   *result;        /* the field after this step */
+  boolean            is_superseded; /* a later step discards it */
+} ConcordiaStep;
+
+/* Every step that touched one field, oldest first. */
+extern const ConcordiaStep *concordia_data_history_get(const ConcordiaData *data, const char *type, const char *record, const char *field,
+                                                       uint32 *out_count);
+
+/* Appends one operation to a patch file of a local package. field and value are NULL for record removal, field alone for
+   adding a record. */
+extern NEXUS_NODISCARD NexusError *concordia_patch_append(const NexusPath *patch_file, ConcordiaOperation operation, const char *type,
+                                                          const char *record, const char *field, const NexusJson *value);
+
+/* ---------------------------------------------------------------------------- */
+/* PLUGIN SIDE                                                                  */
+/* ---------------------------------------------------------------------------- */
+
+/*
+Concordia offers these to plugins; the context arrives in the table, as with any Proteus interface. A hook point is listed in
+its owner's manifest ("declares") and declared in code before the owner's load returns. A hook is listed in its plugin's
+"hooks"; its owner is required or used, so it starts first. Chains follow load order.
+*/
+
+typedef void ConcordiaFunction(void);
+
+#define CONCORDIA_HOOKS_FUNCTIONS(X, T)                                                                                                                                      \
+  /* The owner of a hook point declares it with its own function. */                                                                                                         \
+  X(T, void, point_declare, (void *context, const char *point, ConcordiaFunction *original))                                                                                 \
+  /* FALSE, and a session issue, when no such point is declared. out_next receives the next link once every plugin has started; the hook calls it, or not if it replaces. */ \
+  X(T, boolean, hook_add, (void *context, const char *point, ConcordiaFunction *hook, ConcordiaFunction **out_next))                                                         \
+  /* The head of the chain; the owner calls this, cast to its own type. Valid once every plugin has started. */                                                              \
+  X(T, ConcordiaFunction *, point_get, (void *context, const char *point))
+
+/*
+The interfaces "concordia.hooks" and "concordia.values" are not declared yet:
+the agreed form of their declarations is not one Proteus accepts.
+*/
+
+/* Read access to the patched data, for plugins. */
+#define CONCORDIA_VALUES_FUNCTIONS(X, T) X(T, const NexusJson *, field_get, (void *context, const char *type, const char *record, const char *field))

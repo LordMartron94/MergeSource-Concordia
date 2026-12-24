@@ -1,0 +1,130 @@
+#include <nexus.h>
+
+#include "../concordia.h"
+
+#define C_ISSUE_OPENING         "Package %s "
+#define C_ISSUE_REJECTED        "was rejected"
+#define C_ISSUE_UNTRUSTED       "is not trusted"
+#define C_ISSUE_DUPLICATE       "was not added a second time"
+#define C_ISSUE_MISSING         "requires %s, which is missing"
+#define C_ISSUE_USES_VERSION    "uses %s at a version it does not accept, so it loads without it"
+#define C_ISSUE_VERSION         "requires another version of %s"
+#define C_ISSUE_CYCLE           "is part of a dependency cycle"
+#define C_ISSUE_INCOMPATIBLE    "is incompatible with %s"
+#define C_ISSUE_UNCHOSEN        "requires %s, and no provider is chosen among "
+#define C_ISSUE_CANDIDATE_FIRST "%s"
+#define C_ISSUE_CANDIDATE_NEXT  ", %s"
+#define C_ISSUE_FIELD           "sets a field that %s also sets"
+#define C_ISSUE_PATCH           "has a patch operation that was skipped"
+#define C_ISSUE_HOOK            "replaces a hook point that %s also replaces"
+#define C_ISSUE_LEFT_OUT        "was left out because %s was left out"
+#define C_ISSUE_ROOT            ", starting with %s"
+#define C_ISSUE_LOAD            "failed to load"
+#define C_ISSUE_INCOMPATIBILITY " (%s)"
+#define C_ISSUE_RESOLVER        ", resolved by %s"
+#define C_ISSUE_OVERRIDDEN      ", which the profile overrides"
+#define C_ISSUE_DETAIL          ": %s"
+#define C_ISSUE_END             "."
+
+#define C_ISSUE_OTHER_UNNAMED "another package"
+
+/* Summary: stops on a failure, which a growable builder has none of. */
+static void c_issue_append_check(NexusError *error) {
+  if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
+    NEXUS_PROGRAM_PANIC_ERROR(error);
+  }
+}
+
+const char *concordia_issue_format(NexusDataArena *arena, const ConcordiaIssue *issue) {
+  NexusStringBuilder builder;
+  const char        *other;
+  const char        *sentence;
+  uint32             i;
+
+  NEXUS_PROGRAM_PRECONDITION(arena != NULL && issue != NULL && issue->package != NULL, "concordia_issue_format: NULL argument");
+
+  builder = nexus_strings_string_builder_create_growable(0U);
+  other   = issue->other != NULL ? issue->other : C_ISSUE_OTHER_UNNAMED;
+  c_issue_append_check(nexus_strings_string_builder_append_formatted(&builder, C_ISSUE_OPENING, issue->package));
+
+  switch (issue->kind) {
+  case CIK_REJECTED_MANIFEST:
+    c_issue_append_check(nexus_strings_string_builder_append(&builder, C_ISSUE_REJECTED));
+    break;
+  case CIK_UNTRUSTED:
+    c_issue_append_check(nexus_strings_string_builder_append(&builder, C_ISSUE_UNTRUSTED));
+    break;
+  case CIK_DUPLICATE:
+    c_issue_append_check(nexus_strings_string_builder_append(&builder, C_ISSUE_DUPLICATE));
+    break;
+  case CIK_MISSING_REQUIREMENT:
+    c_issue_append_check(nexus_strings_string_builder_append_formatted(&builder, C_ISSUE_MISSING, other));
+    break;
+  case CIK_WRONG_VERSION:
+    c_issue_append_check(nexus_strings_string_builder_append_formatted(&builder, issue->is_warning ? C_ISSUE_USES_VERSION : C_ISSUE_VERSION, other));
+    break;
+  case CIK_CYCLE:
+    c_issue_append_check(nexus_strings_string_builder_append(&builder, C_ISSUE_CYCLE));
+    break;
+  case CIK_INCOMPATIBLE:
+    c_issue_append_check(nexus_strings_string_builder_append_formatted(&builder, C_ISSUE_INCOMPATIBLE, other));
+    break;
+  case CIK_PROVIDER_UNCHOSEN:
+    c_issue_append_check(nexus_strings_string_builder_append_formatted(&builder, C_ISSUE_UNCHOSEN, other));
+
+    for (i = 0U; i < issue->candidate_count; i++) {
+      c_issue_append_check(
+          nexus_strings_string_builder_append_formatted(&builder, i == 0U ? C_ISSUE_CANDIDATE_FIRST : C_ISSUE_CANDIDATE_NEXT, issue->candidates[i]));
+    }
+
+    break;
+  case CIK_FIELD_SET_TWICE:
+    c_issue_append_check(nexus_strings_string_builder_append_formatted(&builder, C_ISSUE_FIELD, other));
+    break;
+  case CIK_INVALID_PATCH:
+    c_issue_append_check(nexus_strings_string_builder_append(&builder, C_ISSUE_PATCH));
+    break;
+  case CIK_HOOK_REPLACED_TWICE:
+    c_issue_append_check(nexus_strings_string_builder_append_formatted(&builder, C_ISSUE_HOOK, other));
+    break;
+  case CIK_REQUIREMENT_LEFT_OUT:
+    if (issue->other == NULL && issue->cause != NULL) {
+      other = issue->cause;
+    }
+
+    c_issue_append_check(nexus_strings_string_builder_append_formatted(&builder, C_ISSUE_LEFT_OUT, other));
+
+    if (issue->cause != NULL && !nexus_strings_string_equals(issue->cause, other)) {
+      c_issue_append_check(nexus_strings_string_builder_append_formatted(&builder, C_ISSUE_ROOT, issue->cause));
+    }
+
+    break;
+  case CIK_LOAD_FAILED:
+    c_issue_append_check(nexus_strings_string_builder_append(&builder, C_ISSUE_LOAD));
+    break;
+  default:
+    NEXUS_PROGRAM_PANIC("unknown ConcordiaIssueKind %u", (uint32)issue->kind);
+  }
+
+  if (issue->incompatibility != NULL) {
+    c_issue_append_check(nexus_strings_string_builder_append_formatted(&builder, C_ISSUE_INCOMPATIBILITY, issue->incompatibility));
+  }
+
+  if (issue->resolved_by != NULL) {
+    c_issue_append_check(nexus_strings_string_builder_append_formatted(&builder, C_ISSUE_RESOLVER, issue->resolved_by));
+  }
+
+  if (issue->is_overridden) {
+    c_issue_append_check(nexus_strings_string_builder_append(&builder, C_ISSUE_OVERRIDDEN));
+  }
+
+  if (issue->detail != NULL) {
+    c_issue_append_check(nexus_strings_string_builder_append_formatted(&builder, C_ISSUE_DETAIL, issue->detail));
+  }
+
+  c_issue_append_check(nexus_strings_string_builder_append(&builder, C_ISSUE_END));
+  sentence = nexus_data_arena_text_copy(arena, nexus_strings_string_builder_string_get(&builder), nexus_strings_string_builder_length_get(&builder));
+  nexus_strings_string_builder_destroy(&builder);
+
+  return sentence;
+}
