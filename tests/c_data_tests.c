@@ -300,10 +300,96 @@ static void c_test_invalid_files(NexusDataArena *arena) {
   C_TEST_REQUIRE(nexus_strings_string_find(issues.items[1].detail, "not an array") != NULL);
 }
 
+/* Summary: a number or other value parsed from text. */
+static const NexusJson *c_test_json(NexusDataArena *arena, const char *text) {
+  const NexusJson *value = NULL;
+
+  c_test_succeed(nexus_json_parse(arena, text, nexus_strings_string_length_get(text), &value));
+
+  return value;
+}
+
+static void c_test_file_expect(const NexusPath *path, const char *expected, int line) {
+  char *text = NULL;
+
+  c_test_succeed(nexus_filesystem_text_read_allocated(path, &text, NULL));
+
+  if (!nexus_strings_string_equals(text, expected)) {
+    c_test_failure_report(__FILE__, line, text);
+  }
+
+  nexus_memory_deallocate(text);
+}
+
+/* Summary: an appended operation is in the file, applies after a reload and names the file in its history. */
+static void c_test_append(const NexusPath *root, NexusDataArena *arena) {
+  ConcordiaProfile     profile = {NULL, NULL, 0U, NULL, 0U};
+  ConcordiaCatalog    *catalog;
+  const ConcordiaData *data;
+  const ConcordiaStep *steps;
+  uint32               count     = 0U;
+  NexusPath            local     = c_test_path(root, "local");
+  NexusPath            directory = c_test_path(&local, "mine");
+  NexusPath            file      = c_test_path(&directory, "patches/local.json");
+
+  c_test_succeed(concordia_package_local_create(&directory, "mine"));
+  catalog = concordia_catalog_create(arena);
+  c_test_succeed(concordia_catalog_memory_add(catalog, "{\"concordia\":1,\"id\":\"base\",\"name\":\"B\",\"version\":\"1.0.0\"}",
+                                              "[" C_TEST_SWORD("{\"damage\":10}") "]"));
+  c_test_succeed(concordia_catalog_local_add(catalog, &local));
+  concordia_profile_enable(arena, &profile, "base", NULL);
+  concordia_profile_enable(arena, &profile, "mine", NULL);
+
+  c_test_succeed(concordia_patch_append(&file, COP_MULTIPLY, "weapon", "sword", "damage", c_test_json(arena, "1.5")));
+  c_test_file_expect(&file, "[{\"op\":\"multiply\",\"type\":\"weapon\",\"record\":\"sword\",\"field\":\"damage\",\"value\":1.5}]", __LINE__);
+  c_test_succeed(concordia_patch_append(&file, COP_ADD_RECORD, "weapon", "axe", NULL, c_test_json(arena, "{\"damage\":7,\"rust\":1}")));
+  c_test_succeed(concordia_patch_append(&file, COP_SET, "weapon", "axe", "name", c_test_json(arena, "\"Old\"")));
+  c_test_succeed(concordia_patch_append(&file, COP_ADD, "weapon", "axe", "damage", c_test_json(arena, "1")));
+  c_test_succeed(concordia_patch_append(&file, COP_REMOVE, "weapon", "axe", "rust", NULL));
+  c_test_succeed(concordia_patch_append(&file, COP_ADD_RECORD, "weapon", "stick", NULL, c_test_json(arena, "{}")));
+  c_test_succeed(concordia_patch_append(&file, COP_REMOVE_RECORD, "weapon", "stick", NULL, NULL));
+
+  /* Nothing changes until the package is read again. */
+  data = concordia_data_compute(arena, catalog, concordia_plan_compute(arena, catalog, &profile), NULL);
+  c_test_value_expect(concordia_data_field_get(data, "weapon", "sword", "damage"), "10", __LINE__);
+
+  c_test_succeed(concordia_catalog_package_reload(catalog, "mine"));
+  data = concordia_data_compute(arena, catalog, concordia_plan_compute(arena, catalog, &profile), NULL);
+  C_TEST_REQUIRE(concordia_data_issues_get(data).count == 0U);
+  C_TEST_REQUIRE(concordia_data_record_count(data, "weapon") == 2U);
+  c_test_value_expect(concordia_data_field_get(data, "weapon", "sword", "damage"), "15.0", __LINE__);
+  c_test_value_expect(concordia_data_record_get(data, "weapon", "axe"), "{\"damage\":8,\"name\":\"Old\"}", __LINE__);
+
+  steps = concordia_data_history_get(data, "weapon", "sword", "damage", &count);
+  C_TEST_REQUIRE(count == 2U && nexus_strings_string_equals(steps[1].package, "mine") && steps[1].index == 0U &&
+                 nexus_strings_string_equals(steps[1].patch_file, "patches/local.json"));
+}
+
+/* Summary: what would not be a patch operation is refused, and the file is left as it was. */
+static void c_test_append_refused(const NexusPath *root, NexusDataArena *arena) {
+  NexusPath file    = c_test_path(root, "refused.json");
+  NexusPath missing = c_test_path(root, "none.json");
+
+  c_test_file_write(root, "refused.json", "[]");
+  C_TEST_REQUIRE(concordia_patch_append(&file, COP_ADD, "weapon", "sword", "damage", c_test_json(arena, "\"1\""))->code ==
+                 GLOBAL_NEXUS_JSON_ERROR_REFUSED);
+  C_TEST_REQUIRE(concordia_patch_append(&file, COP_ADD_RECORD, "weapon", "sword", NULL, c_test_json(arena, "1"))->code ==
+                 GLOBAL_NEXUS_JSON_ERROR_REFUSED);
+  C_TEST_REQUIRE(concordia_patch_append(&file, COP_SET, "", "sword", "damage", c_test_json(arena, "1"))->code == GLOBAL_NEXUS_JSON_ERROR_REFUSED);
+  c_test_file_expect(&file, "[]", __LINE__);
+
+  c_test_file_write(root, "refused.json", "{}");
+  C_TEST_REQUIRE(concordia_patch_append(&file, COP_REMOVE_RECORD, "weapon", "sword", NULL, NULL)->code == GLOBAL_NEXUS_JSON_ERROR_REFUSED);
+  c_test_file_expect(&file, "{}", __LINE__);
+  C_TEST_REQUIRE(concordia_patch_append(&missing, COP_REMOVE_RECORD, "weapon", "sword", NULL, NULL)->code != GLOBAL_NEXUS_ERROR_SUCCESS);
+}
+
 int main(void) {
   NexusDataArena arena;
+  NexusPath      root;
 
   nexus_data_arena_initialize(&arena);
+  c_test_succeed(nexus_filesystem_directory_temporary_create("concordia", &root));
 
   c_test_add_record(&arena);
   c_test_field_operations(&arena);
@@ -312,7 +398,10 @@ int main(void) {
   c_test_set_twice(&arena);
   c_test_invalid_operations(&arena);
   c_test_invalid_files(&arena);
+  c_test_append(&root, &arena);
+  c_test_append_refused(&root, &arena);
 
+  c_test_succeed(nexus_filesystem_directory_delete(&root, TRUE));
   nexus_data_arena_release(&arena);
 
   return c_test_failures == 0 ? 0 : 1;

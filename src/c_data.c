@@ -18,7 +18,7 @@
 #define C_FAULT_RECORD_THERE   "there is such a record already"
 #define C_FAULT_NO_RECORD      "there is no such record"
 #define C_FAULT_NO_FIELD       "there is no such field"
-#define C_FAULT_NOT_NUMBER     "the field and the value are not a number each"
+#define C_FAULT_NOT_NUMBER     "the field is not a number"
 #define C_FAULT_OVERFLOW       "the result does not fit a number"
 #define C_DETAIL_FILE          "%s: "
 #define C_DETAIL_OPERATION     "operation %u: "
@@ -345,7 +345,7 @@ static const char *c_data_field_apply(ConcordiaData *data, const CPatchOperation
   step->result  = operation->value; /* none for a removal */
 
   if (is_computed) {
-    if (field->value->kind != NJK_NUMBER || operation->value->kind != NJK_NUMBER) {
+    if (field->value->kind != NJK_NUMBER) {
       return C_FAULT_NOT_NUMBER;
     }
 
