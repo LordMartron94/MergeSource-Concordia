@@ -1,13 +1,17 @@
 #include <nexus.h>
 #include <proteus_plugin_api.h>
 
+#ifdef C_PLUGIN_READS
+#  include "../concordia.h"
+#endif
 #include "./c_session_interfaces.h"
 
 /*
 One source, many builds. C_PLUGIN_IDENTIFIER names the plugin and
 C_PLUGIN_BUILD is what its greeting answers. A build with C_PLUGIN_GREETS
 provides the greeting, one with C_PLUGIN_ASKS requires it and exports the
-probe, and C_PLUGIN_FAILS and C_PLUGIN_CRASHES say what load does.
+probe, one with C_PLUGIN_READS requires concordia.values and exports the
+reader, and C_PLUGIN_FAILS and C_PLUGIN_CRASHES say what load does.
 */
 
 __attribute__((constructor)) static void c_plugin_construct(void) {
@@ -42,10 +46,28 @@ static void c_plugin_note(const char *event) {
   CTestJournal_import.note(CTestJournal_import.context, event);
 }
 
+#ifdef C_PLUGIN_READS
+PROTEUS_IMPORT_DEFINE(ConcordiaValues);
+
+/* Summary: reports one value as concordia.values gives it: the text of the number, or "none". */
+static void c_plugin_report(void *context, const char *type, const char *record, const char *field) {
+  const NexusJson *value = ConcordiaValues_field_get(&ConcordiaValues_import, type, record, field);
+
+  (void)context;
+  c_plugin_note(value == NULL ? "none " : value->text);
+}
+
+PROTEUS_EXPORT_DEFINE(CTestReader) = {NULL, c_plugin_report};
+#endif
+
 static NexusError *c_plugin_load(const ProteusState *state, void **out_user_data) {
   (void)state;
   *out_user_data = NULL;
   c_plugin_note(C_PLUGIN_IDENTIFIER "+ ");
+
+#ifdef C_PLUGIN_READS
+  c_plugin_report(NULL, "weapon", "sword", "damage");
+#endif
 
 #ifdef C_PLUGIN_CRASHES
   NEXUS_PROGRAM_PANIC("this plugin dies while it starts");
@@ -69,7 +91,9 @@ static const ProteusPluginLifecycle c_plugin_lifecycle = {c_plugin_load, c_plugi
 
 #define C_PLUGIN_COMPATIBLE PROTEUS_VERSION_COMPATIBLE(PROTEUS_VERSION(1, 0, 0))
 
-#ifdef C_PLUGIN_ASKS
+#ifdef C_PLUGIN_READS
+#  define C_PLUGIN_REQUIRES(R) R(CTestJournal, PROTEUS_REQUIRED, C_PLUGIN_COMPATIBLE) R(ConcordiaValues, PROTEUS_REQUIRED, C_PLUGIN_COMPATIBLE)
+#elif defined(C_PLUGIN_ASKS)
 #  define C_PLUGIN_REQUIRES(R) R(CTestJournal, PROTEUS_REQUIRED, C_PLUGIN_COMPATIBLE) R(CTestGreeting, PROTEUS_REQUIRED, C_PLUGIN_COMPATIBLE)
 #else
 #  define C_PLUGIN_REQUIRES(R) R(CTestJournal, PROTEUS_REQUIRED, C_PLUGIN_COMPATIBLE)
@@ -79,6 +103,8 @@ static const ProteusPluginLifecycle c_plugin_lifecycle = {c_plugin_load, c_plugi
 #  define C_PLUGIN_PROVIDES(P) P(CTestGreeting)
 #elif defined(C_PLUGIN_ASKS)
 #  define C_PLUGIN_PROVIDES(P) P(CTestProbe)
+#elif defined(C_PLUGIN_READS)
+#  define C_PLUGIN_PROVIDES(P) P(CTestReader)
 #else
 #  define C_PLUGIN_PROVIDES(P)
 #endif

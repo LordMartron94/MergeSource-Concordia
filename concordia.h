@@ -571,6 +571,11 @@ Description:
   issue, CIK_LOAD_FAILED, and each one that requires it
   CIK_REQUIREMENT_LEFT_OUT; the rest load. A package without a binary has
   nothing to start.
+  The session offers concordia.values on the loader. Once every plugin has
+  started it computes the patched data, which plugins read from then on;
+  field_get gives NULL before that. What it gives is valid until the session is
+  stopped. The loader keeps the offer after that, so load no further plugin
+  that requires concordia.values through it before another session starts.
   A requirement that a forced order runs against starts later than what requires
   it: that one is started anyway, not connected to it, and stays started when the
   later one fails.
@@ -782,18 +787,35 @@ its owner's manifest ("declares") and declared in code before the owner's load r
 
 typedef void ConcordiaFunction(void);
 
-#define CONCORDIA_HOOKS_FUNCTIONS(X, T)                                                                                                                                      \
-  /* The owner of a hook point declares it with its own function. */                                                                                                         \
-  X(T, void, point_declare, (void *context, const char *point, ConcordiaFunction *original))                                                                                 \
-  /* FALSE, and a session issue, when no such point is declared. out_next receives the next link once every plugin has started; the hook calls it, or not if it replaces. */ \
-  X(T, boolean, hook_add, (void *context, const char *point, ConcordiaFunction *hook, ConcordiaFunction **out_next))                                                         \
-  /* The head of the chain; the owner calls this, cast to its own type. Valid once every plugin has started. */                                                              \
-  X(T, ConcordiaFunction *, point_get, (void *context, const char *point))
+#define CONCORDIA_HOOKS_IDENTIFIER  "concordia.hooks"
+#define CONCORDIA_VALUES_IDENTIFIER "concordia.values"
 
-/*
-The interfaces "concordia.hooks" and "concordia.values" are not declared yet:
-the agreed form of their declarations is not one Proteus accepts.
-*/
+#define CONCORDIA_HOOKS_FUNCTIONS(F, I)                                                                                                                                      \
+  /* The owner of a hook point declares it with its own function. */                                                                                                         \
+  F(I, void, point_declare, const char *, point, ConcordiaFunction *, original)                                                                                              \
+  /* FALSE, and a session issue, when no such point is declared. out_next receives the next link once every plugin has started; the hook calls it, or not if it replaces. */ \
+  F(I, boolean, hook_add, const char *, point, ConcordiaFunction *, hook, ConcordiaFunction **, out_next)                                                                    \
+  /* The head of the chain; the owner calls this, cast to its own type. Valid once every plugin has started. */                                                              \
+  F(I, ConcordiaFunction *, point_get, const char *, point)
+
+#define CONCORDIA_HOOKS_TYPES(STRUCT, OPAQUE) OPAQUE(ConcordiaFunction)
+
+PROTEUS_INTERFACE_DEFINE(ConcordiaHooks, CONCORDIA_HOOKS_IDENTIFIER, 1, 0, CONCORDIA_HOOKS_FUNCTIONS, CONCORDIA_HOOKS_TYPES)
 
 /* Read access to the patched data, for plugins. */
-#define CONCORDIA_VALUES_FUNCTIONS(X, T) X(T, const NexusJson *, field_get, (void *context, const char *type, const char *record, const char *field))
+#define CONCORDIA_VALUES_FUNCTIONS(F, I) F(I, const NexusJson *, field_get, const char *, type, const char *, record, const char *, field)
+
+/* A plugin reads the fields of a value itself, so its layout is compared. */
+#define CONCORDIA_JSON_FIELDS(M)                                                                                                                     \
+  M(NexusJson, NexusJsonKind, kind)                                                                                                                  \
+  M(NexusJson, boolean, boolean_value)                                                                                                               \
+  M(NexusJson, int64, integer)                                                                                                                       \
+  M(NexusJson, real64, real)                                                                                                                         \
+  M(NexusJson, const char *, text)                                                                                                                   \
+  M(NexusJson, NexusJson *const *, items)                                                                                                            \
+  M(NexusJson, const char *const *, keys)                                                                                                            \
+  M(NexusJson, uint32, count)
+
+#define CONCORDIA_VALUES_TYPES(STRUCT, OPAQUE) STRUCT(NexusJson, CONCORDIA_JSON_FIELDS) OPAQUE(NexusJsonKind)
+
+PROTEUS_INTERFACE_DEFINE(ConcordiaValues, CONCORDIA_VALUES_IDENTIFIER, 1, 0, CONCORDIA_VALUES_FUNCTIONS, CONCORDIA_VALUES_TYPES)

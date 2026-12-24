@@ -17,3 +17,7 @@ PROTEUS_INTERFACE_DEFINE(CTestProbe, "test.probe", 1, 0, C_TEST_PROBE_FUNCTIONS,
 
 /* Exported by the test program; every test plugin's constructor calls it. */
 extern void c_session_tests_mark(void);
+
+/* How the host asks a reader to report one value: its text, or "none". */
+#define C_TEST_READER_FUNCTIONS(F, I) F(I, void, report, const char *, type, const char *, record, const char *, field)
+PROTEUS_INTERFACE_DEFINE(CTestReader, "test.reader", 1, 0, C_TEST_READER_FUNCTIONS, PROTEUS_NO_TYPES)
