@@ -45,8 +45,9 @@ static const CTestSentence c_test_sentences[] = {
      "Package a was left out because b was left out, starting with c."},
     {{CIK_REQUIREMENT_LEFT_OUT, FALSE, FALSE, "a", "b", NULL, 0U, NULL, NULL, NULL, "b"}, "Package a was left out because b was left out."},
     {{CIK_REQUIREMENT_LEFT_OUT, FALSE, FALSE, "a", NULL, NULL, 0U, NULL, NULL, NULL, "c"}, "Package a was left out because c was left out."},
-    {{CIK_LOAD_FAILED, FALSE, FALSE, "a", NULL, NULL, 0U, NULL, NULL, "it refused to start", NULL},
-     "Package a failed to load: it refused to start."}};
+    {{CIK_LOAD_FAILED, FALSE, FALSE, "a", NULL, NULL, 0U, NULL, NULL, "it refused to start", NULL}, "Package a failed to load: it refused to start."},
+    {{CIK_LOAD_FAILED, TRUE, FALSE, "a", "combat.damage", NULL, 0U, NULL, NULL, "no such point is declared", NULL},
+     "Package a has a hook that was not added, on combat.damage: no such point is declared."}};
 
 /* Summary: nothing silences a trust, manifest, load or interface problem, or one that no override addresses. */
 static void c_test_unsilenced(void) {

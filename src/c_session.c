@@ -9,6 +9,7 @@
 #define C_FAULT_QUOTE             "\""
 #define C_FAULT_DIFFERS           "\" differs from its hash"
 #define C_FAULT_INTERFACES_DIFFER "the binary's interfaces differ from the manifest's"
+#define C_FAULT_POINT_UNDECLARED  "no such point is declared"
 
 /* One package of the plan. */
 typedef struct CSessionEntry {
@@ -24,6 +25,7 @@ struct ConcordiaSession {
   const ConcordiaData *data; /* what plugins read; non-NULL once every plugin has started */
 
   CHooks hooks;
+  uint32 starting; /* the entry whose plugin is starting, whose points and hooks arrive */
 
   CSessionEntry *entries; /* in plan order */
   uint32         entry_count;
@@ -44,6 +46,23 @@ static const NexusJson *c_session_field_get(void *context, const char *type, con
   }
 
   return concordia_data_field_get(session->data, type, record, field);
+}
+
+static void c_session_issue_add(ConcordiaSession *session, const ConcordiaIssue *issue) {
+  c_list_append(&session->arena, (void **)&session->issues, &session->issue_count, &session->issue_capacity, issue, NEXUS_SIZEOF(*issue));
+}
+
+/* Summary: the warning that a hook of the starting package was not added. */
+static void c_session_hook_refuse(ConcordiaSession *session, const char *point, const char *fault) {
+  ConcordiaIssue issue;
+
+  nexus_memory_bytes_clear(&issue, NEXUS_SIZEOF(issue));
+  issue.kind       = CIK_LOAD_FAILED;
+  issue.is_warning = TRUE;
+  issue.package    = session->entries[session->starting].package->identifier;
+  issue.other      = nexus_data_arena_text_copy(&session->arena, point, nexus_strings_string_length_get(point));
+  issue.detail     = fault;
+  c_session_issue_add(session, &issue);
 }
 
 /* Summary: concordia.hooks, whose context is the session. */
@@ -68,6 +87,8 @@ static boolean c_session_hook_add(void *context, const char *point, ConcordiaFun
   declared = c_hooks_point_find(&session->hooks, point);
 
   if (declared == NULL) {
+    c_session_hook_refuse(session, point, C_FAULT_POINT_UNDECLARED);
+
     return FALSE;
   }
 
@@ -207,10 +228,6 @@ static NexusError *c_session_plugin_connect(ConcordiaSession *session, uint32 nu
   }
 
   return refusal;
-}
-
-static void c_session_issue_add(ConcordiaSession *session, const ConcordiaIssue *issue) {
-  c_list_append(&session->arena, (void **)&session->issues, &session->issue_count, &session->issue_capacity, issue, NEXUS_SIZEOF(*issue));
 }
 
 /* Summary: what an error says, and what its root says when that is another. */
@@ -373,7 +390,8 @@ static NexusError *c_session_plugin_start(ConcordiaSession *session, uint32 numb
     }
   }
 
-  error = proteus_plugin_loader_plugin_start(session->loader, entry->plugin);
+  session->starting = number;
+  error             = proteus_plugin_loader_plugin_start(session->loader, entry->plugin);
 
   if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
     /* A missing interface is better explained by why it was not connected. */

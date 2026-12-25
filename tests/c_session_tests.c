@@ -705,6 +705,36 @@ static void c_test_hook_chain(const CTestHost *host, const NexusPath *root) {
   }
 }
 
+/*
+Summary: a hook on a point that nothing declared is refused, which is a warning
+  about its package; the package still loads.
+*/
+static void c_test_hook_undeclared(const CTestHost *host, const NexusPath *root) {
+  NexusPath             directory = c_test_path(root, "hook-undeclared");
+  const ConcordiaIssue *issue;
+  ConcordiaSession     *session;
+  ConcordiaIssues       issues;
+  CTestRun              run;
+
+  c_test_run_create(host, &run, NULL);
+  c_test_run_package(host, &run, &directory, "first", C_TEST_PLUGIN_FIRST, C_TEST_HOOKS);
+  session = c_test_run_start(&run, NULL);
+  c_test_run_written_expect(&run, "first+ no ", __LINE__);
+  C_TEST_REQUIRE(concordia_session_plugin_get(session, "first") != NULL);
+  issues = concordia_session_issues_get(session);
+  C_TEST_REQUIRE(issues.count == 1U);
+
+  if (issues.count == 1U) {
+    issue = &issues.items[0];
+    C_TEST_REQUIRE(issue->kind == CIK_LOAD_FAILED && issue->is_warning);
+    C_TEST_REQUIRE(nexus_strings_string_equals(concordia_issue_format(&run.arena, issue),
+                                               "Package first has a hook that was not added, on " C_TEST_POINT ": no such point is declared."));
+  }
+
+  c_test_succeed(concordia_session_stop(session));
+  c_test_run_destroy(&run);
+}
+
 /* Summary: the loader trusts a binary's hash only for as long as its admission takes. */
 static void c_test_hash_trust(const CTestHost *host, const NexusPath *root) {
   static const byte other[NEXUS_HASH_SHA256_SIZE] = {7U};
@@ -822,6 +852,7 @@ int main(int argc, char **argv) {
   c_test_data(&host, &root);
   c_test_values(&host, &root);
   c_test_hook_chain(&host, &root);
+  c_test_hook_undeclared(&host, &root);
   c_test_mismatches(&host, &root);
   c_test_hash_trust(&host, &root);
   c_test_journal(&host, &root);
