@@ -334,9 +334,10 @@ typedef struct ConcordiaIssue {
   const char *const *candidates; /* CIK_PROVIDER_UNCHOSEN: every provider */
   uint32             candidate_count;
   const char        *incompatibility; /* may be NULL */
-  const char        *resolved_by;     /* the package that resolved it, or NULL */
-  const char        *detail;          /* reason or constraint, human readable */
-  const char        *cause;           /* root package when left out because of another */
+  const char        *incompatibility_version; /* the version of it that holds; NULL for a provided name */
+  const char        *resolved_by;             /* the package that resolved it, or NULL */
+  const char        *detail;                  /* reason or constraint, human readable */
+  const char        *cause;                   /* root package when left out because of another */
 } ConcordiaIssue;
 
 /*
@@ -356,6 +357,7 @@ Errors: a NULL catalog asserts.
 extern ConcordiaIssues concordia_catalog_issues_get(const ConcordiaCatalog *catalog);
 /*
 Summary: concordia_issue_format says an issue as one sentence for a person.
+Description: an incompatibility that left its package out says so.
 Returns: the sentence, in the arena.
 Ownership: issue is borrowed for the call.
 Errors: a NULL arena, issue or issue->package and an unknown kind assert or panic.
@@ -483,7 +485,7 @@ Summary: concordia_issue_override_get gives the override that would silence this
   issue.
 Returns: FALSE when none can: no override silences a problem of trust, of a
   manifest, of loading or of an interface. TRUE for a wrong version, an
-  incompatibility, an unchosen provider (the first candidate, which can load
+  incompatibility (at its incompatibility_version), an unchosen provider (the first candidate, which can load
   where one can) and a cycle whose "other" is set.
 Ownership: the strings in out_override are the issue's.
 Errors: a NULL argument and an unknown kind assert or panic.

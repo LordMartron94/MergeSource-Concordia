@@ -227,8 +227,8 @@ static void c_test_provided(const NexusPath *root, NexusDataArena *arena) {
               "\nPackage b is part of a dependency cycle: a, b, a.");
   C_TEST_PLAN("ranged_name", ranged, a_b_z,
               "b@1.0.0 z@1.0.0"
-              "\nPackage a requires another version of ui: a provided name takes no version range."
-              "\nPackage b uses ui at a version it does not accept, so it loads without it: a provided name takes no version range.");
+              "\nPackage a gives a version range for ui, but a provided name takes none."
+              "\nPackage b gives a version range for ui, but a provided name takes none.");
   C_TEST_PLAN("used_name", used, a_z, "z@1.0.0 a@1.0.0");
 }
 
@@ -265,15 +265,15 @@ static void c_test_incompatible(const NexusPath *root, NexusDataArena *arena) {
 
   C_TEST_PLAN("later_a", pair, b_a,
               "b@1.0.0"
-              "\nPackage a is incompatible with b (x): r."
+              "\nPackage a was left out because it is incompatible with b (x): r."
               "\nPackage c was left out because a was left out.");
-  C_TEST_PLAN("later_b", pair, a_b, "a@1.0.0 c@1.0.0\nPackage b is incompatible with a (x): r.");
+  C_TEST_PLAN("later_b", pair, a_b, "a@1.0.0 c@1.0.0\nPackage b was left out because it is incompatible with a (x): r.");
   C_TEST_PLAN("warns", warned, both, "a@1.0.0 b@1.0.0\nPackage b is incompatible with a (x): r.");
-  C_TEST_PLAN("third_party", third, newer, "a@1.0.0 z@1.0.0\nPackage b is incompatible with a (x): r.");
+  C_TEST_PLAN("third_party", third, newer, "a@1.0.0 z@1.0.0\nPackage b was left out because it is incompatible with a (x): r.");
   C_TEST_PLAN("out_of_range", third, older, "a@1.0.0 b@1.0.0 z@1.0.0");
   C_TEST_PLAN("undeclared", third, silent, "a@1.0.0 b@2.0.0");
   C_TEST_PLAN("party_left_out", broken, both, "b@1.0.0\nPackage a requires gone, which is missing.");
-  C_TEST_PLAN("chain_of_clashes", chain, abc, "a@1.0.0 c@1.0.0\nPackage b is incompatible with a (x): r.");
+  C_TEST_PLAN("chain_of_clashes", chain, abc, "a@1.0.0 c@1.0.0\nPackage b was left out because it is incompatible with a (x): r.");
   C_TEST_PLAN("newest_record", revised, both, "a@1.0.0 b@1.0.0\nPackage b is incompatible with a (x): r.");
 }
 
@@ -302,21 +302,21 @@ static void c_test_resolved(const NexusPath *root, NexusDataArena *arena) {
   static const CTestPackage       warned[]  = {
       {"a", "1.0.0", ""}, {"b", "1.0.0", C_TEST_CLASH("x", "1.0.0", "warns", "a", "b")}, {"r", "1.0.0", "\"resolves\":[{\"id\":\"x\"}]"}};
 
-  C_TEST_PLAN("clashing", patched, without, "a@1.0.0\nPackage b is incompatible with a (x): r.");
+  C_TEST_PLAN("clashing", patched, without, "a@1.0.0\nPackage b was left out because it is incompatible with a (x): r.");
   C_TEST_PLAN("resolved", patched, with, "a@1.0.0 b@1.0.0 r@1.0.0\nPackage b is incompatible with a (x), resolved by r: r.");
   C_TEST_PLAN("resolved_twice", patched, two, "a@1.0.0 b@1.0.0 r@1.0.0 s@1.0.0\nPackage b is incompatible with a (x), resolved by r: r.");
-  C_TEST_PLAN_OVERRIDDEN("switched_off", patched, with, off, "a@1.0.0 r@1.0.0\nPackage b is incompatible with a (x): r.");
+  C_TEST_PLAN_OVERRIDDEN("switched_off", patched, with, off, "a@1.0.0 r@1.0.0\nPackage b was left out because it is incompatible with a (x): r.");
   C_TEST_PLAN_OVERRIDDEN("another_resolves", patched, two, off,
                          "a@1.0.0 b@1.0.0 r@1.0.0 s@1.0.0\nPackage b is incompatible with a (x), resolved by s: r.");
-  C_TEST_PLAN("stale_resolver", stale, with, "a@1.0.0 r@1.0.0\nPackage b is incompatible with a (x): r.");
+  C_TEST_PLAN("stale_resolver", stale, with, "a@1.0.0 r@1.0.0\nPackage b was left out because it is incompatible with a (x): r.");
   C_TEST_PLAN("broken_resolver", broken, with,
               "a@1.0.0"
               "\nPackage r requires gone, which is missing."
-              "\nPackage b is incompatible with a (x): r.");
+              "\nPackage b was left out because it is incompatible with a (x): r.");
   C_TEST_PLAN("losing_resolver", lost, with,
               "a@1.0.0"
-              "\nPackage r is incompatible with a (y): r."
-              "\nPackage b is incompatible with a (x): r.");
+              "\nPackage r was left out because it is incompatible with a (y): r."
+              "\nPackage b was left out because it is incompatible with a (x): r.");
   C_TEST_PLAN("resolved_warning", warned, with, "a@1.0.0 b@1.0.0 r@1.0.0\nPackage b is incompatible with a (x), resolved by r: r.");
 }
 
@@ -338,11 +338,11 @@ static void c_test_returns(const NexusPath *root, NexusDataArena *arena) {
 
   C_TEST_PLAN("returned_party", record, four,
               "k@1.0.0 l@1.0.0"
-              "\nPackage r is incompatible with k (kr): r."
+              "\nPackage r was left out because it is incompatible with k (kr): r."
               "\nPackage w was left out because r was left out.");
   C_TEST_PLAN("returned_provider", exclusive, rivals,
               "k@1.0.0 z@1.0.0"
-              "\nPackage r is incompatible with k (kr): r."
+              "\nPackage r was left out because it is incompatible with k (kr): r."
               "\nPackage y was left out because r was left out.");
 }
 
@@ -379,30 +379,30 @@ static void c_test_exclusive(const NexusPath *root, NexusDataArena *arena) {
   C_TEST_PLAN("unchosen", rivals, wanted,
               "z@1.0.0"
               "\nPackage a requires ui, and no provider is chosen among y, z."
-              "\nPackage y is incompatible with z (ui): only one package may provide ui."
+              "\nPackage y was left out because it is incompatible with z (ui): only one package may provide ui."
               "\nPackage c was left out because a was left out.");
-  C_TEST_PLAN("unrequired", rivals, bare, "z@1.0.0\nPackage y is incompatible with z (ui): only one package may provide ui.");
+  C_TEST_PLAN("unrequired", rivals, bare, "z@1.0.0\nPackage y was left out because it is incompatible with z (ui): only one package may provide ui.");
   C_TEST_PLAN("only_one", rivals, one, "y@1.0.0 a@1.0.0");
   C_TEST_PLAN_OVERRIDDEN("chosen_provider", rivals, wanted, chosen,
-                         "y@1.0.0 a@1.0.0 c@1.0.0\nPackage z is incompatible with y (ui): only one package may provide ui.");
+                         "y@1.0.0 a@1.0.0 c@1.0.0\nPackage z was left out because it is incompatible with y (ui): only one package may provide ui.");
   C_TEST_PLAN_OVERRIDDEN("chosen_nonsense", rivals, wanted, unknown,
                          "z@1.0.0"
                          "\nPackage a requires ui, and no provider is chosen among y, z."
-                         "\nPackage y is incompatible with z (ui): only one package may provide ui."
+                         "\nPackage y was left out because it is incompatible with z (ui): only one package may provide ui."
                          "\nPackage c was left out because a was left out.");
   C_TEST_PLAN("lifted", rivals, patched,
               "y@1.0.0 z@1.0.0 a@1.0.0 r@1.0.0"
               "\nPackage y is incompatible with z (ui), resolved by r: only one package may provide ui.");
   C_TEST_PLAN_OVERRIDDEN("chosen_fails", failing, three, chosen,
                          "\nPackage y requires gone, which is missing."
-                         "\nPackage z is incompatible with y (ui): only one package may provide ui."
+                         "\nPackage z was left out because it is incompatible with y (ui): only one package may provide ui."
                          "\nPackage a was left out because y was left out.");
   C_TEST_PLAN_OVERRIDDEN("chosen_loses", lost, four, chosen,
                          "x@1.0.0"
-                         "\nPackage y is incompatible with x (xy): r."
-                         "\nPackage z is incompatible with y (ui): only one package may provide ui."
+                         "\nPackage y was left out because it is incompatible with x (xy): r."
+                         "\nPackage z was left out because it is incompatible with y (ui): only one package may provide ui."
                          "\nPackage a was left out because y was left out.");
-  C_TEST_PLAN("used_exclusive", used, three, "y@1.0.0 a@1.0.0\nPackage z is incompatible with y (ui): only one package may provide ui.");
+  C_TEST_PLAN("used_exclusive", used, three, "y@1.0.0 a@1.0.0\nPackage z was left out because it is incompatible with y (ui): only one package may provide ui.");
 }
 
 /*
@@ -434,12 +434,12 @@ static void c_test_forced_provider(const NexusPath *root, NexusDataArena *arena)
   C_TEST_PLAN_OVERRIDDEN("forced_spare", spare, four, p_after,
                          "b@1.0.0 p@1.0.0"
                          "\nPackage q requires gone, which is missing."
-                         "\nPackage x is incompatible with b (bx): r."
+                         "\nPackage x was left out because it is incompatible with b (bx): r."
                          "\nPackage b is part of a dependency cycle, which the profile overrides: p, b, p."
                          "\nPackage p is forced to load after b by the profile.");
   C_TEST_PLAN_OVERRIDDEN("forced_circular", circular, others, a_after,
                          "b@1.0.0 a@1.0.0 q@1.0.0"
-                         "\nPackage x is incompatible with b (bx): r."
+                         "\nPackage x was left out because it is incompatible with b (bx): r."
                          "\nPackage b is part of a dependency cycle, which the profile overrides: a, b, a."
                          "\nPackage a is forced to load after b by the profile.");
   C_TEST_PLAN_OVERRIDDEN("forced_nobody", unmet, three, p_after,
@@ -480,19 +480,19 @@ static void c_test_name_taken(const NexusPath *root, NexusDataArena *arena) {
   static const CTestPackage       itself[]   = {{"a", "1.0.0", "\"provides\":[{\"name\":\"a\"}]"}};
   static const ConcordiaReference only_a[]   = {{"a", NULL}};
 
-  C_TEST_PLAN("provider_later", taken, named, "ui@1.0.0 a@1.0.0\nPackage p is incompatible with ui: ui is both a package and a provided name.");
+  C_TEST_PLAN("provider_later", taken, named, "ui@1.0.0 a@1.0.0\nPackage p was left out because it is incompatible with ui: ui is both a package and a provided name.");
   C_TEST_PLAN("package_later", taken, provider,
               "p@1.0.0"
-              "\nPackage ui is incompatible with p: ui is both a package and a provided name."
+              "\nPackage ui was left out because it is incompatible with p: ui is both a package and a provided name."
               "\nPackage a was left out because ui was left out.");
   /* The name may not be a package's, whether that one is enabled or only installed. */
   C_TEST_PLAN("package_disabled", taken, disabled,
-              "\nPackage p is incompatible with ui: ui is both a package and a provided name."
+              "\nPackage p was left out because it is incompatible with ui: ui is both a package and a provided name."
               "\nPackage a was left out because p was left out.");
   C_TEST_PLAN("package_broken", broken, provider_after,
               "\nPackage ui requires gone, which is missing."
-              "\nPackage p is incompatible with ui: ui is both a package and a provided name.");
-  C_TEST_PLAN("own_name", itself, only_a, "\nPackage a is incompatible with a: a is both a package and a provided name.");
+              "\nPackage p was left out because it is incompatible with ui: ui is both a package and a provided name.");
+  C_TEST_PLAN("own_name", itself, only_a, "\nPackage a was left out because it is incompatible with a: a is both a package and a provided name.");
 }
 
 /*
@@ -516,7 +516,7 @@ static void c_test_ignored_version(const NexusPath *root, NexusDataArena *arena)
                          "b@1.0.0 a@1.0.0\nPackage a uses b at a version it does not accept, which the profile overrides: ^2.0.0.");
   C_TEST_PLAN_OVERRIDDEN("ignored_name", named, a_z, name,
                          "z@1.0.0 a@1.0.0"
-                         "\nPackage a requires another version of ui, which the profile overrides: a provided name takes no version range.");
+                         "\nPackage a gives a version range for ui, but a provided name takes none, and the profile overrides that.");
   C_TEST_PLAN_OVERRIDDEN("ignored_other", required, both, other, "b@1.0.0\nPackage a requires another version of b: ^2.0.0.");
 }
 
@@ -547,7 +547,7 @@ static void c_test_ignored_incompatibility(const NexusPath *root, NexusDataArena
   C_TEST_PLAN_OVERRIDDEN("ignored_any", pair, both, any, C_TEST_IGNORED);
   C_TEST_PLAN_OVERRIDDEN("ignored_one", pair, both, one, C_TEST_IGNORED);
   C_TEST_PLAN_OVERRIDDEN("ignored_range", pair, both, range, C_TEST_IGNORED);
-  C_TEST_PLAN_OVERRIDDEN("ignored_stale", pair, both, stale, "a@1.0.0\nPackage b is incompatible with a (x): r.");
+  C_TEST_PLAN_OVERRIDDEN("ignored_stale", pair, both, stale, "a@1.0.0\nPackage b was left out because it is incompatible with a (x): r.");
   C_TEST_PLAN_OVERRIDDEN("ignored_resolved", pair, resolved, any,
                          "a@1.0.0 b@1.0.0 r@1.0.0\nPackage b is incompatible with a (x), resolved by r, which the profile overrides: r.");
   C_TEST_PLAN_OVERRIDDEN("ignored_warning", warned, both, any, C_TEST_IGNORED);
@@ -736,6 +736,12 @@ static void c_test_silenced(const NexusPath *root, NexusDataArena *arena) {
 
     if (!is_silenceable || test->silenced == NULL) {
       continue;
+    }
+
+    /* The override names the version of an incompatibility; an exclusive name has none. */
+    if (override.kind == COK_IGNORE_INCOMPATIBILITY) {
+      C_TEST_REQUIRE(nexus_strings_string_equals_nullable(override.other, issue->incompatibility_version));
+      C_TEST_REQUIRE((override.other == NULL) == nexus_strings_string_equals(override.subject, "ui"));
     }
 
     concordia_profile_override_add(arena, &profile, &override);

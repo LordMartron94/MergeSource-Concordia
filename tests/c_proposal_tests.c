@@ -248,7 +248,7 @@ static void c_test_incompatible(const NexusPath *root, NexusDataArena *arena) {
   CTestCase                       test;
 
   C_TEST_CASE(test, packages, enabled);
-  C_TEST_PROPOSE("clash", test, "impossible\nPackage b is incompatible with a (x): r.");
+  C_TEST_PROPOSE("clash", test, "impossible\nPackage b was left out because it is incompatible with a (x): r.");
   test.allowed = CONCORDIA_PROPOSE_DISABLE;
   C_TEST_PROPOSE("later", test, "proposed\ndisable b from 1.0.0");
   test.enabled = reversed;
@@ -263,7 +263,7 @@ static void c_test_incompatible(const NexusPath *root, NexusDataArena *arena) {
   C_TEST_PROPOSE("resolver", test, "proposed\nenable c to 1.0.0\nPackage b is incompatible with a (x), resolved by c: r.");
   test.overrides      = switched;
   test.override_count = C_TEST_COUNT(switched);
-  C_TEST_PROPOSE("switched_off", test, "impossible\nPackage b is incompatible with a (x): r.");
+  C_TEST_PROPOSE("switched_off", test, "impossible\nPackage b was left out because it is incompatible with a (x): r.");
 }
 
 /* Summary: a version range is ignored only with leave, and before a package is disabled. */
@@ -281,11 +281,11 @@ static void c_test_ignored_version(const NexusPath *root, NexusDataArena *arena)
                  "proposed\nenable b to 1.0.0\noverride a to b\nPackage a requires another version of b, which the profile overrides: ^2.0.0.");
 
   C_TEST_CASE(test, named, enabled);
-  C_TEST_PROPOSE("name_range", test, "impossible\nPackage a requires another version of ui: a provided name takes no version range.");
+  C_TEST_PROPOSE("name_range", test, "impossible\nPackage a gives a version range for ui, but a provided name takes none.");
   test.allowed = CONCORDIA_PROPOSE_IGNORE;
   C_TEST_PROPOSE("name_range_ignored", test,
-                 "proposed\nenable p to 1.0.0\noverride a to ui\nPackage a requires another version of ui, which the profile overrides: "
-                 "a provided name takes no version range.");
+                 "proposed\nenable p to 1.0.0\noverride a to ui\nPackage a gives a version range for ui, but a provided name takes none, "
+                 "and the profile overrides that.");
 }
 
 /* Summary: a provider is enabled, the chosen one where it can be; an exclusive name records which. */
@@ -317,7 +317,7 @@ static void c_test_providers(const NexusPath *root, NexusDataArena *arena) {
   C_TEST_PROPOSE("shared_name", test, "proposed\nenable p to 1.0.0");
 
   C_TEST_CASE(test, packages, three);
-  C_TEST_PROPOSE("two_providers", test, "impossible\nPackage q is incompatible with p (ui): only one package may provide ui.");
+  C_TEST_PROPOSE("two_providers", test, "impossible\nPackage q was left out because it is incompatible with p (ui): only one package may provide ui.");
   test.allowed = CONCORDIA_PROPOSE_DISABLE;
   C_TEST_PROPOSE("one_disabled", test, "proposed\ndisable q from 1.0.0");
   test.overrides      = chosen;
@@ -333,7 +333,7 @@ static void c_test_name_taken(const NexusPath *root, NexusDataArena *arena) {
 
   C_TEST_CASE(test, packages, enabled);
   test.allowed = CONCORDIA_PROPOSE_IGNORE;
-  C_TEST_PROPOSE("taken", test, "impossible\nPackage b is incompatible with a: b is both a package and a provided name.");
+  C_TEST_PROPOSE("taken", test, "impossible\nPackage b was left out because it is incompatible with a: b is both a package and a provided name.");
   test.allowed = CONCORDIA_PROPOSE_DISABLE;
   /* Without b the name is still an installed package's, so the provider is the one to go. */
   C_TEST_PROPOSE("taken_disabled", test, "proposed\ndisable a from 1.0.0");

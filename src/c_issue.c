@@ -14,6 +14,9 @@
 #define C_ISSUE_VERSION         "requires another version of %s"
 #define C_ISSUE_CYCLE           "is part of a dependency cycle"
 #define C_ISSUE_INCOMPATIBLE    "is incompatible with %s"
+#define C_ISSUE_EXCLUDED        "was left out because it is incompatible with %s"
+#define C_ISSUE_RANGED_NAME     "gives a version range for %s, but a provided name takes none"
+#define C_ISSUE_RANGE_WAIVED    ", and the profile overrides that"
 #define C_ISSUE_UNCHOSEN        "requires %s, and no provider is chosen among "
 #define C_ISSUE_CANDIDATE_FIRST "%s"
 #define C_ISSUE_CANDIDATE_NEXT  ", %s"
@@ -58,8 +61,11 @@ const char *concordia_issue_format(NexusDataArena *arena, const ConcordiaIssue *
   const char        *other;
   const char        *sentence;
   uint32             i;
+  boolean            is_ranged_name;
 
   NEXUS_PROGRAM_PRECONDITION(arena != NULL && issue != NULL && issue->package != NULL, "concordia_issue_format: NULL argument");
+
+  is_ranged_name = issue->kind == CIK_WRONG_VERSION && issue->detail != NULL && nexus_strings_string_equals(issue->detail, C_FAULT_NAME_VERSION);
 
   builder = nexus_strings_string_builder_create_growable(0U);
   other   = issue->other != NULL ? issue->other : C_ISSUE_OTHER_UNNAMED;
@@ -82,6 +88,11 @@ const char *concordia_issue_format(NexusDataArena *arena, const ConcordiaIssue *
     c_issue_append_check(nexus_strings_string_builder_append(&builder, C_ISSUE_ABSENT));
     break;
   case CIK_WRONG_VERSION:
+    if (is_ranged_name) {
+      c_issue_append_check(nexus_strings_string_builder_append_formatted(&builder, C_ISSUE_RANGED_NAME, other));
+      break;
+    }
+
     sentence = C_ISSUE_VERSION;
 
     /* Only a use is a warning, and an overridden one does not load without the package. */
@@ -95,7 +106,8 @@ const char *concordia_issue_format(NexusDataArena *arena, const ConcordiaIssue *
     c_issue_append_check(nexus_strings_string_builder_append(&builder, C_ISSUE_CYCLE));
     break;
   case CIK_INCOMPATIBLE:
-    c_issue_append_check(nexus_strings_string_builder_append_formatted(&builder, C_ISSUE_INCOMPATIBLE, other));
+    sentence = issue->is_warning || issue->is_overridden ? C_ISSUE_INCOMPATIBLE : C_ISSUE_EXCLUDED;
+    c_issue_append_check(nexus_strings_string_builder_append_formatted(&builder, sentence, other));
     break;
   case CIK_PROVIDER_UNCHOSEN:
     c_issue_append_check(nexus_strings_string_builder_append_formatted(&builder, C_ISSUE_UNCHOSEN, other));
@@ -153,14 +165,18 @@ const char *concordia_issue_format(NexusDataArena *arena, const ConcordiaIssue *
 
   /* A forced order is the profile's own, and its sentence says so. */
   if (issue->is_overridden && issue->kind != CIK_FORCED_ORDER) {
-    c_issue_append_check(nexus_strings_string_builder_append(&builder, C_ISSUE_OVERRIDDEN));
+    c_issue_append_check(nexus_strings_string_builder_append(&builder, is_ranged_name ? C_ISSUE_RANGE_WAIVED : C_ISSUE_OVERRIDDEN));
   }
 
-  if (issue->detail != NULL) {
+  /* The sentence of a ranged name says its detail itself. */
+  if (issue->detail != NULL && !is_ranged_name) {
     c_issue_append_check(nexus_strings_string_builder_append_formatted(&builder, C_ISSUE_DETAIL, issue->detail));
   }
 
-  c_issue_append_check(nexus_strings_string_builder_append(&builder, C_ISSUE_END));
+  /* A reason that a manifest wrote may end the sentence itself. */
+  if (!nexus_strings_string_ends_with(nexus_strings_string_builder_string_get(&builder), C_ISSUE_END)) {
+    c_issue_append_check(nexus_strings_string_builder_append(&builder, C_ISSUE_END));
+  }
   sentence = nexus_data_arena_text_copy(arena, nexus_strings_string_builder_string_get(&builder), nexus_strings_string_builder_length_get(&builder));
   nexus_strings_string_builder_destroy(&builder);
 
@@ -180,7 +196,7 @@ boolean concordia_issue_override_get(const ConcordiaIssue *issue, ConcordiaOverr
   case CIK_INCOMPATIBLE:
     out_override->kind    = COK_IGNORE_INCOMPATIBILITY;
     out_override->subject = issue->incompatibility;
-    out_override->other   = NULL;
+    out_override->other   = issue->incompatibility_version;
 
     return issue->incompatibility != NULL;
   case CIK_PROVIDER_UNCHOSEN:

@@ -1097,6 +1097,10 @@ static void c_plan_clash_report(CPlan *plan, const CPlanClash *clash, boolean is
   issue.incompatibility = clash->incompatibility;
   issue.detail          = clash->detail;
 
+  if (clash->record != NULL) {
+    issue.incompatibility_version = nexus_json_member_text_get(clash->record->entry, C_MEMBER_VERSION);
+  }
+
   if (resolver < plan->node_count) {
     issue.resolved_by = plan->nodes[resolver].identifier;
   }
@@ -1196,6 +1200,7 @@ static void c_plan_warnings_report(CPlan *plan, const boolean *is_loadable) {
 
     clash.incompatibility = record->identifier;
     clash.detail          = nexus_json_member_text_get(record->entry, C_MEMBER_REASON);
+    clash.record          = record;
     resolver              = c_plan_resolver_find(plan, record->identifier, &record->version, is_loadable);
     is_ignored            = c_plan_ignored_check(plan->profile, record->identifier, &record->version);
 
@@ -1232,6 +1237,7 @@ static void c_plan_warnings_report(CPlan *plan, const boolean *is_loadable) {
       }
 
       clash.incompatibility = name;
+      clash.record          = NULL;
       clash.detail          = nexus_data_arena_string_format(plan->arena, C_FAULT_EXCLUSIVE, name);
       c_plan_clash_report(plan, &clash, resolver < plan->node_count, is_ignored, resolver);
     }

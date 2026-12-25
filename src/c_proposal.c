@@ -481,7 +481,7 @@ static uint32 c_proposal_position_get(const CProposal *proposal, const char *ide
 
 /* Summary: the clash of two identifiers, said of the one that a plan would leave out: the later one. */
 static CProposalReason c_proposal_clash_create(const CProposal *proposal, const char *first, const char *second, const char *incompatibility,
-                                               const char *detail) {
+                                               const char *version, const char *detail) {
   boolean         is_later = c_proposal_position_get(proposal, first) > c_proposal_position_get(proposal, second);
   CProposalReason reason;
   ConcordiaIssue  issue;
@@ -489,7 +489,8 @@ static CProposalReason c_proposal_clash_create(const CProposal *proposal, const 
 
   reason                = c_proposal_reason_create(proposal, CIK_INCOMPATIBLE, is_later ? first : second, is_later ? second : first, detail);
   issue                 = reason.issues[0];
-  issue.incompatibility = incompatibility;
+  issue.incompatibility         = incompatibility;
+  issue.incompatibility_version = version;
   held                  = (ConcordiaIssue *)nexus_data_arena_allocate(proposal->arena, NEXUS_SIZEOF(*held));
   *held                 = issue;
   reason.issues         = held;
@@ -569,7 +570,8 @@ static void c_proposal_record_add(CProposal *proposal, uint32 declarer, const Ne
   }
 
   (void)c_proposal_constraint_add(proposal, when, parties->count + 1U, &any,
-                                  c_proposal_clash_create(proposal, first, second, identifier, nexus_json_member_text_get(record, C_MEMBER_REASON)));
+                                  c_proposal_clash_create(proposal, first, second, identifier, nexus_json_member_text_get(record, C_MEMBER_VERSION),
+                                                          nexus_json_member_text_get(record, C_MEMBER_REASON)));
 }
 
 static void c_proposal_records_add(CProposal *proposal) {
@@ -610,7 +612,7 @@ static void c_proposal_provision_add(CProposal *proposal, uint32 item, const Nex
 
     /* It is said of the one that a plan would leave out. */
     (void)c_proposal_constraint_add(proposal, when, 1U, &none,
-                                    is_later ? c_proposal_clash_create(proposal, package, name, NULL, detail)
+                                    is_later ? c_proposal_clash_create(proposal, package, name, NULL, NULL, detail)
                                              : c_proposal_reason_create(proposal, CIK_INCOMPATIBLE, package, name, detail));
   }
 
@@ -641,7 +643,7 @@ static void c_proposal_provision_add(CProposal *proposal, uint32 item, const Nex
     when[1] = c_proposal_one(proposal, providers.items[i]);
     (void)c_proposal_constraint_add(
         proposal, when, 2U, &lifting,
-        c_proposal_clash_create(proposal, package, other, name, nexus_data_arena_string_format(proposal->arena, C_FAULT_EXCLUSIVE, name)));
+        c_proposal_clash_create(proposal, package, other, name, NULL, nexus_data_arena_string_format(proposal->arena, C_FAULT_EXCLUSIVE, name)));
   }
 }
 
