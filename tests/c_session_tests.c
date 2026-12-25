@@ -735,6 +735,52 @@ static void c_test_hook_undeclared(const CTestHost *host, const NexusPath *root)
   c_test_run_destroy(&run);
 }
 
+#define C_TEST_REPLACES_OF(owner) C_TEST_REQUIRES(owner) ",\"hooks\":[{\"point\":\"" C_TEST_POINT "\",\"replaces\":true}]"
+
+/*
+Summary: a replacement answers in place of the links before it, and a later hook
+  still runs around it. Of two replacements the later wins, with a warning that
+  names both packages.
+*/
+static void c_test_hook_replacement(const CTestHost *host, const NexusPath *root) {
+  NexusPath             directory = c_test_path(root, "hook-replaced");
+  const ConcordiaIssue *issue;
+  ConcordiaSession     *session;
+  ConcordiaIssues       issues;
+  CTestRun              run;
+
+  c_test_run_create(host, &run, NULL);
+  c_test_run_package(host, &run, &directory, "owner", C_TEST_PLUGIN_OWNER, C_TEST_DECLARES);
+  c_test_run_package(host, &run, &directory, "first", C_TEST_PLUGIN_FIRST, C_TEST_HOOKS_OF("owner"));
+  c_test_run_package(host, &run, &directory, "replacer", C_TEST_PLUGIN_REPLACER, C_TEST_REPLACES_OF("owner"));
+  c_test_run_package(host, &run, &directory, "second", C_TEST_PLUGIN_SECOND, C_TEST_HOOKS_OF("owner"));
+  session = c_test_run_start(&run, NULL);
+  C_TEST_REQUIRE(concordia_session_issues_get(session).count == 0U);
+  C_TEST_REQUIRE(c_test_run_damage(&run, session, "owner") == 43);
+  c_test_succeed(concordia_session_stop(session));
+  c_test_run_destroy(&run);
+
+  directory = c_test_path(root, "hook-replaced-twice");
+  c_test_run_create(host, &run, NULL);
+  c_test_run_package(host, &run, &directory, "owner", C_TEST_PLUGIN_OWNER, C_TEST_DECLARES);
+  c_test_run_package(host, &run, &directory, "replacer", C_TEST_PLUGIN_REPLACER, C_TEST_REPLACES_OF("owner"));
+  c_test_run_package(host, &run, &directory, "usurper", C_TEST_PLUGIN_USURPER, C_TEST_REPLACES_OF("owner"));
+  session = c_test_run_start(&run, NULL);
+  C_TEST_REQUIRE(c_test_run_damage(&run, session, "owner") == 5);
+  issues = concordia_session_issues_get(session);
+  C_TEST_REQUIRE(issues.count == 1U);
+
+  if (issues.count == 1U) {
+    issue = &issues.items[0];
+    C_TEST_REQUIRE(issue->kind == CIK_HOOK_REPLACED_TWICE && issue->is_warning);
+    C_TEST_REQUIRE(nexus_strings_string_equals(concordia_issue_format(&run.arena, issue),
+                                               "Package usurper replaces a hook point that replacer also replaces: " C_TEST_POINT "."));
+  }
+
+  c_test_succeed(concordia_session_stop(session));
+  c_test_run_destroy(&run);
+}
+
 /* How a manifest or the moment keeps a point or a hook from being taken. */
 typedef struct CTestUnlisted {
   const char *scenario;
@@ -916,6 +962,7 @@ int main(int argc, char **argv) {
   c_test_hook_undeclared(&host, &root);
   c_test_hook_unlisted(&host, &root);
   c_test_hook_taken(&host, &root);
+  c_test_hook_replacement(&host, &root);
   c_test_mismatches(&host, &root);
   c_test_hash_trust(&host, &root);
   c_test_journal(&host, &root);

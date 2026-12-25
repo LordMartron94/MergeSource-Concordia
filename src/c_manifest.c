@@ -31,7 +31,7 @@ static const CMember c_incompatibility_members[] = {
     {C_MEMBER_REASON, CMK_STRING, TRUE, NULL},     {NULL, CMK_STRING, FALSE, NULL}};
 
 static const CMember c_hook_members[] = {
-    {C_MEMBER_POINT, CMK_STRING, TRUE, NULL}, {"replaces", CMK_BOOLEAN, FALSE, NULL}, {NULL, CMK_STRING, FALSE, NULL}};
+    {C_MEMBER_POINT, CMK_STRING, TRUE, NULL}, {C_MEMBER_REPLACES, CMK_BOOLEAN, FALSE, NULL}, {NULL, CMK_STRING, FALSE, NULL}};
 
 static const CMember c_manifest_members[] = {{C_MEMBER_FORMAT, CMK_FORMAT, TRUE, NULL},
                                              {C_MEMBER_ID, CMK_IDENTIFIER, TRUE, NULL},

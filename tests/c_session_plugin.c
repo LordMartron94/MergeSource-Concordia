@@ -13,7 +13,7 @@ provides the greeting, one with C_PLUGIN_ASKS requires it and exports the
 probe, one with C_PLUGIN_READS requires concordia.values and exports the
 reader, and C_PLUGIN_FAILS and C_PLUGIN_CRASHES say what load does. A build
 with C_PLUGIN_OWNS declares the test's hook point and exports the chain, one
-with C_PLUGIN_HOOKS hooks that point.
+with C_PLUGIN_HOOKS hooks that point, replacing it with C_PLUGIN_REPLACES.
 */
 
 __attribute__((constructor)) static void c_plugin_construct(void) {
@@ -93,11 +93,17 @@ PROTEUS_EXPORT_DEFINE(CTestChain) = {NULL, c_plugin_damage, c_plugin_hook_late};
 #ifdef C_PLUGIN_HOOKS
 static ConcordiaFunction *c_plugin_next = NULL;
 
-/* Summary: appends this build's digit to what the next link answers. */
+/* Summary: appends this build's digit to what the next link answers, or answers it alone in the next link's place. */
 static int32 c_plugin_hook(int32 value) {
+#  ifdef C_PLUGIN_REPLACES
+  (void)value;
+
+  return C_PLUGIN_BUILD;
+#  else
   CTestDamage *next = (CTestDamage *)c_plugin_next;
 
   return next == NULL ? -1 : next(value) * 10 + C_PLUGIN_BUILD;
+#  endif
 }
 #endif
 

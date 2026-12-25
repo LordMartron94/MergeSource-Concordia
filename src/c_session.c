@@ -81,18 +81,29 @@ static boolean c_session_point_is_listed(const ConcordiaPackage *package, const 
   return FALSE;
 }
 
-/* Summary: the entry of the manifest's "hooks" on the point, or NULL. */
-static const NexusJson *c_session_hook_listing_find(const ConcordiaPackage *package, const char *point) {
-  const NexusJson *hooks = nexus_json_member_get(package->manifest, C_MEMBER_HOOKS);
+/*
+Summary: TRUE when the manifest's "hooks" lists the point; out_replaces says
+  whether a listing of it replaces.
+*/
+static boolean c_session_hook_is_listed(const ConcordiaPackage *package, const char *point, boolean *out_replaces) {
+  const NexusJson *hooks     = nexus_json_member_get(package->manifest, C_MEMBER_HOOKS);
+  const NexusJson *replaces  = NULL;
+  boolean          is_listed = FALSE;
   uint32           i;
 
+  *out_replaces = FALSE;
+
   for (i = 0U; hooks != NULL && i < hooks->count; i++) {
-    if (nexus_strings_string_equals(nexus_json_member_text_get(hooks->items[i], C_MEMBER_POINT), point)) {
-      return hooks->items[i];
+    if (!nexus_strings_string_equals(nexus_json_member_text_get(hooks->items[i], C_MEMBER_POINT), point)) {
+      continue;
     }
+
+    is_listed     = TRUE;
+    replaces      = nexus_json_member_get(hooks->items[i], C_MEMBER_REPLACES);
+    *out_replaces = *out_replaces || (replaces != NULL && replaces->boolean_value);
   }
 
-  return NULL;
+  return is_listed;
 }
 
 /* Summary: concordia.hooks, whose context is the session. */
@@ -125,7 +136,7 @@ static boolean c_session_hook_add(void *context, const char *point, ConcordiaFun
     return FALSE;
   }
 
-  if (c_session_hook_listing_find(session->entries[session->starting].package, point) == NULL) {
+  if (!c_session_hook_is_listed(session->entries[session->starting].package, point, &added.is_replacement)) {
     c_session_hook_refuse(session, point, C_FAULT_HOOK_UNLISTED);
 
     return FALSE;
@@ -142,6 +153,7 @@ static boolean c_session_hook_add(void *context, const char *point, ConcordiaFun
   added.point    = declared->name;
   added.hook     = hook;
   added.out_next = out_next;
+  added.entry    = session->starting;
   c_hooks_add(&session->arena, &session->hooks, &added);
 
   return TRUE;
@@ -157,6 +169,40 @@ static ConcordiaFunction *c_session_point_get(void *context, const char *point) 
   }
 
   return c_hooks_head_get(&session->hooks, point);
+}
+
+/*
+Summary: warns for each replacement of a point that another package replaced
+  earlier: the later one, which is called first, wins.
+*/
+static void c_session_replacements_report(ConcordiaSession *session) {
+  const CHook   *later;
+  const CHook   *earlier;
+  ConcordiaIssue issue;
+  uint32         i;
+  uint32         other;
+
+  for (i = 0U; i < session->hooks.count; i++) {
+    later = &session->hooks.items[i];
+
+    for (other = i; other > 0U && later->is_replacement; other--) {
+      earlier = &session->hooks.items[other - 1U];
+
+      if (!earlier->is_replacement || earlier->entry == later->entry || !nexus_strings_string_equals(earlier->point, later->point)) {
+        continue;
+      }
+
+      nexus_memory_bytes_clear(&issue, NEXUS_SIZEOF(issue));
+      issue.kind       = CIK_HOOK_REPLACED_TWICE;
+      issue.is_warning = TRUE;
+      issue.package    = session->entries[later->entry].package->identifier;
+      issue.other      = session->entries[earlier->entry].package->identifier;
+      issue.detail     = later->point;
+      c_session_issue_add(session, &issue);
+
+      break;
+    }
+  }
 }
 
 /*
@@ -611,6 +657,7 @@ NexusError *concordia_session_start(const ConcordiaCatalog *catalog, const Conco
 
   /* Every plugin has started, so the chains are complete and what failed to start patches nothing. */
   c_hooks_link(&session->hooks);
+  c_session_replacements_report(session);
   session->data = concordia_data_compute(&session->arena, catalog, plan, session);
   *out_session  = session;
 

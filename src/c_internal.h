@@ -30,6 +30,7 @@
 #define C_MEMBER_DECLARES          "declares"
 #define C_MEMBER_HOOKS             "hooks"
 #define C_MEMBER_POINT             "point"
+#define C_MEMBER_REPLACES          "replaces"
 
 #define C_FAULT_NOT_INSTALLED "it is not installed" /* what a profile enables and no catalog has */
 
@@ -215,6 +216,9 @@ typedef struct CHook {
   const char         *point; /* the name of its point */
   ConcordiaFunction  *hook;
   ConcordiaFunction **out_next; /* the plugin's, which receives the next link */
+
+  uint32  entry;          /* of the plan, whose plugin added it */
+  boolean is_replacement; /* what the manifest says of it */
 } CHook;
 
 /* A zeroed one is empty. */
