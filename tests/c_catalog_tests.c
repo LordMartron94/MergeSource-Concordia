@@ -438,7 +438,7 @@ static void c_test_directory(const NexusPath *root, NexusDataArena *arena) {
   C_TEST_REQUIRE(nexus_strings_string_ends_with(concordia_catalog_package_get(catalog, 2U)->directory, "/c_newer"));
 
   issues = concordia_catalog_issues_get(catalog);
-  C_TEST_REQUIRE(issues.count == 2U);
+  C_TEST_REQUIRE(issues.count == 3U);
   C_TEST_REQUIRE(issues.items[0].kind == CIK_DUPLICATE && !issues.items[0].is_warning);
   C_TEST_REQUIRE(nexus_strings_string_equals(issues.items[0].package, "base"));
   C_TEST_REQUIRE(nexus_strings_string_find(issues.items[0].detail, "1.2.0") != NULL);
@@ -447,6 +447,13 @@ static void c_test_directory(const NexusPath *root, NexusDataArena *arena) {
   C_TEST_REQUIRE(issues.items[1].kind == CIK_REJECTED_MANIFEST);
   /* Without an identifier the directory names the package. */
   C_TEST_REQUIRE(nexus_strings_string_ends_with(issues.items[1].package, "/e_bad"));
+  /* A link to a directory is not followed, and is said; one to a file would be passed over. */
+  C_TEST_REQUIRE(issues.items[2].kind == CIK_REJECTED_MANIFEST && nexus_strings_string_ends_with(issues.items[2].package, "/f_link"));
+  C_TEST_REQUIRE(nexus_strings_string_find(issues.items[2].detail, "link") != NULL);
+
+  NEXUS_PROGRAM_CHECK(concordia_catalog_package_reload(catalog, issues.items[2].package));
+  C_TEST_REQUIRE(concordia_catalog_package_count(catalog) == 3U && concordia_catalog_issues_get(catalog).count == 3U);
+  issues = concordia_catalog_issues_get(catalog);
 
   package = concordia_catalog_package_find(catalog, "base", NULL);
   C_TEST_REQUIRE(package != NULL && package->version == nexus_version_pack(0, 1, 10, 0));
@@ -464,8 +471,8 @@ static void c_test_directory(const NexusPath *root, NexusDataArena *arena) {
     NEXUS_PROGRAM_CHECK(concordia_catalog_package_add(catalog, &path, &trust));
   }
 
-  C_TEST_REQUIRE(before.count == 2U && before.items[0].kind == CIK_DUPLICATE);
-  C_TEST_REQUIRE(concordia_catalog_issues_get(catalog).count == 22U);
+  C_TEST_REQUIRE(before.count == 3U && before.items[0].kind == CIK_DUPLICATE);
+  C_TEST_REQUIRE(concordia_catalog_issues_get(catalog).count == 23U);
   C_TEST_REQUIRE(package == concordia_catalog_package_get(catalog, 1U));
 
   path = c_test_path(root, "absent");

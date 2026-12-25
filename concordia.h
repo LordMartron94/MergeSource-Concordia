@@ -167,7 +167,8 @@ extern NEXUS_NODISCARD NexusError *concordia_catalog_package_add(ConcordiaCatalo
 Summary: concordia_catalog_directory_add adds each subdirectory as a package.
 Description:
   In the order of their names' bytes, as concordia_catalog_package_add does.
-  Anything else in the directory, a link included, is passed over.
+  A link to a directory is not followed: it is a catalog issue, whose package is
+  the link's path. Anything else in the directory is passed over.
 Errors:
   As concordia_catalog_package_add. On an error, the packages before the one
   that failed stay added.

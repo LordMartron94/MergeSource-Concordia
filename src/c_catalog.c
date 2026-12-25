@@ -6,12 +6,14 @@
 #define C_CATALOG_DUPLICATE "version %s in %s is ignored and the copy in %s is kept"
 #define C_CATALOG_MEMORY    "memory"
 #define C_CATALOG_UNKNOWN   "the catalog has no package '%s' to reload"
+#define C_CATALOG_LINK      "it is a link to a directory, which is not followed"
 
 /* One added package as it was last read, which a reload reads again. */
 typedef struct CSource {
   const char           *directory; /* resolved; NULL for a package from memory */
   const ConcordiaTrust *trust;     /* the catalog's copy; NULL for a local or memory package */
   const char           *name;      /* the identifier, else what its issue calls it */
+  boolean               is_link;   /* a link in an added directory: directory is the link's own path */
   CVerification         found;
 } CSource;
 
@@ -137,9 +139,40 @@ static NexusError *c_catalog_verify_admit(ConcordiaCatalog *catalog, const Nexus
     return error;
   }
 
+  source.is_link   = FALSE;
   source.directory = nexus_data_arena_string_copy(catalog->arena, resolved.buffer);
   source.trust     = trust;
   source.name      = source.found.identifier != NULL ? source.found.identifier : nexus_data_arena_string_copy(catalog->arena, directory->buffer);
+  c_catalog_source_add(catalog, &source);
+
+  return NEXUS_PROGRAM_ERROR_SUCCESS();
+}
+
+/* Summary: refuses a link to a directory; one to anything else is passed over. */
+static NexusError *c_catalog_link_admit(ConcordiaCatalog *catalog, const NexusPath *path, const ConcordiaTrust *trust) {
+  CSource     source;
+  NexusPath   target;
+  NexusError *error;
+  boolean     is_directory = FALSE;
+
+  /* A link that leads nowhere is no directory's. */
+  if (nexus_filesystem_path_resolve(path, &target)->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
+    return NEXUS_PROGRAM_ERROR_SUCCESS();
+  }
+
+  error = nexus_filesystem_path_is_directory(&target, &is_directory);
+
+  if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS || !is_directory) {
+    return error;
+  }
+
+  nexus_memory_bytes_clear(&source, NEXUS_SIZEOF(source));
+  source.directory    = nexus_data_arena_string_copy(catalog->arena, path->buffer);
+  source.name         = source.directory;
+  source.trust        = trust;
+  source.is_link      = TRUE;
+  source.found.kind   = CIK_REJECTED_MANIFEST;
+  source.found.detail = C_CATALOG_LINK;
   c_catalog_source_add(catalog, &source);
 
   return NEXUS_PROGRAM_ERROR_SUCCESS();
@@ -158,11 +191,14 @@ static NexusError *c_catalog_subdirectories_admit(ConcordiaCatalog *catalog, con
   error = nexus_filesystem_directory_entries_collect(&scratch, directory, FALSE, &entries, &count);
 
   for (i = 0U; error->code == GLOBAL_NEXUS_ERROR_SUCCESS && i < count; i++) {
-    if (entries[i].type == NPT_DIRECTORY) {
-      package_path = *directory;
-      nexus_filesystem_path_join(&package_path, entries[i].path);
-      error = c_catalog_verify_admit(catalog, &package_path, trust);
+    if (entries[i].type != NPT_DIRECTORY && entries[i].type != NPT_SYMLINK) {
+      continue;
     }
+
+    package_path = *directory;
+    nexus_filesystem_path_join(&package_path, entries[i].path);
+    error = entries[i].type == NPT_DIRECTORY ? c_catalog_verify_admit(catalog, &package_path, trust)
+                                             : c_catalog_link_admit(catalog, &package_path, trust);
   }
 
   nexus_data_arena_release(&scratch);
@@ -208,6 +244,7 @@ NexusError *concordia_catalog_memory_add(ConcordiaCatalog *catalog, const char *
   NEXUS_PROGRAM_PRECONDITION(catalog != NULL && manifest_json != NULL, "concordia_catalog_memory_add: NULL argument");
 
   c_package_memory_verify(catalog->arena, manifest_json, patches_json, &source.found);
+  source.is_link   = FALSE;
   source.directory = NULL;
   source.trust     = NULL;
   source.name      = source.found.identifier != NULL ? source.found.identifier : C_CATALOG_MEMORY;
@@ -244,7 +281,23 @@ NexusError *concordia_catalog_package_reload(ConcordiaCatalog *catalog, const ch
     }
 
     directory = nexus_filesystem_path_create(source->directory);
-    error     = c_package_verify(catalog->arena, &directory, source->trust, &found[i]);
+
+    /* A link stays refused until a directory has taken its place. */
+    if (source->is_link) {
+      boolean is_link = FALSE;
+
+      error = nexus_filesystem_path_is_symlink(&directory, &is_link);
+
+      if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
+        return error;
+      }
+
+      if (is_link) {
+        continue;
+      }
+    }
+
+    error = c_package_verify(catalog->arena, &directory, source->trust, &found[i]);
 
     if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
       return error;
