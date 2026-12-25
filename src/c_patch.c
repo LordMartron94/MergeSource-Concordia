@@ -184,9 +184,8 @@ static NexusError *c_patch_package_check(NexusDataArena *arena, const NexusPath 
     }
 
     directory = above;
-    inside    = directory;
-    nexus_filesystem_path_join(&inside, C_MANIFEST_FILE);
-    error = nexus_filesystem_path_exists(&inside, &is_found, FALSE);
+    inside    = nexus_filesystem_path_create_joined(&directory, C_MANIFEST_FILE);
+    error     = nexus_filesystem_path_exists(&inside, &is_found, FALSE);
 
     if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
       return error;
@@ -209,9 +208,8 @@ static NexusError *c_patch_package_check(NexusDataArena *arena, const NexusPath 
   }
 
   nexus_memory_deallocate(bytes);
-  inside = directory;
-  nexus_filesystem_path_join(&inside, C_SIGNATURE_FILE);
-  error = nexus_filesystem_path_exists(&inside, &is_signed, FALSE);
+  inside = nexus_filesystem_path_create_joined(&directory, C_SIGNATURE_FILE);
+  error  = nexus_filesystem_path_exists(&inside, &is_signed, FALSE);
 
   if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
     return error;

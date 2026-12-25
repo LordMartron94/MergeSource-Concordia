@@ -599,12 +599,10 @@ static NexusError *c_package_seal_resolved(NexusDataArena *arena, ProteusRuntime
     return error;
   }
 
-  manifest_path  = *directory;
-  signature_path = *directory;
-  nexus_filesystem_path_join(&manifest_path, C_MANIFEST_FILE);
-  nexus_filesystem_path_join(&signature_path, C_SIGNATURE_FILE);
-  error = nexus_filesystem_bytes_write(&manifest_path, (const byte *)nexus_strings_string_builder_string_get(builder),
-                                       nexus_strings_string_builder_length_get(builder));
+  manifest_path  = nexus_filesystem_path_create_joined(directory, C_MANIFEST_FILE);
+  signature_path = nexus_filesystem_path_create_joined(directory, C_SIGNATURE_FILE);
+  error          = nexus_filesystem_bytes_write(&manifest_path, (const byte *)nexus_strings_string_builder_string_get(builder),
+                                                nexus_strings_string_builder_length_get(builder));
 
   if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
     return error;
@@ -653,9 +651,9 @@ NexusError *concordia_package_seal(ProteusRuntime *proteus, const NexusPath *dir
 static NexusError *c_package_local_write(NexusDataArena *arena, const NexusPath *directory, const char *identifier, NexusStringBuilder *builder) {
   CVerification   verification;
   NexusJsonWriter writer;
-  NexusPath       manifest_path   = *directory;
-  NexusPath       patch_directory = *directory;
-  NexusPath       patch_path      = *directory;
+  NexusPath       manifest_path   = nexus_filesystem_path_create_joined(directory, C_MANIFEST_FILE);
+  NexusPath       patch_directory = nexus_filesystem_path_create_joined(directory, C_LOCAL_PATCH_DIRECTORY);
+  NexusPath       patch_path      = nexus_filesystem_path_create_joined(directory, C_LOCAL_PATCH_FILE);
   NexusError     *error;
   boolean         is_present = FALSE;
 
@@ -689,9 +687,6 @@ static NexusError *c_package_local_write(NexusDataArena *arena, const NexusPath 
     return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_CONCORDIA_LIBRARY_REFUSED_MANIFEST, C_REFUSAL, directory->buffer, verification.detail);
   }
 
-  nexus_filesystem_path_join(&manifest_path, C_MANIFEST_FILE);
-  nexus_filesystem_path_join(&patch_directory, C_LOCAL_PATCH_DIRECTORY);
-  nexus_filesystem_path_join(&patch_path, C_LOCAL_PATCH_FILE);
   error = nexus_filesystem_path_exists(&manifest_path, &is_present, FALSE);
 
   if (error->code == GLOBAL_NEXUS_ERROR_SUCCESS && is_present) {

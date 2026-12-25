@@ -195,10 +195,9 @@ static NexusError *c_catalog_subdirectories_admit(ConcordiaCatalog *catalog, con
       continue;
     }
 
-    package_path = *directory;
-    nexus_filesystem_path_join(&package_path, entries[i].path);
-    error = entries[i].type == NPT_DIRECTORY ? c_catalog_verify_admit(catalog, &package_path, trust)
-                                             : c_catalog_link_admit(catalog, &package_path, trust);
+    package_path = nexus_filesystem_path_create_joined(directory, entries[i].path);
+    error        = entries[i].type == NPT_DIRECTORY ? c_catalog_verify_admit(catalog, &package_path, trust)
+                                                    : c_catalog_link_admit(catalog, &package_path, trust);
   }
 
   nexus_data_arena_release(&scratch);

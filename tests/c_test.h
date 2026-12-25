@@ -38,11 +38,7 @@ static NEXUS_MAYBE_UNUSED void c_test_failure_report(const char *file, int line,
 
 /* Summary: directory, then relative, as a path. */
 static NEXUS_MAYBE_UNUSED NexusPath c_test_path(const NexusPath *directory, const char *relative) {
-  NexusPath path = *directory;
-
-  nexus_filesystem_path_join(&path, relative);
-
-  return path;
+  return nexus_filesystem_path_create_joined(directory, relative);
 }
 
 static NEXUS_MAYBE_UNUSED void c_test_file_write(const NexusPath *directory, const char *relative, const char *text) {
