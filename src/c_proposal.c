@@ -602,17 +602,16 @@ static void c_proposal_provision_add(CProposal *proposal, uint32 item, const Nex
   nexus_memory_bytes_clear(&none, NEXUS_SIZEOF(none));
   when[0] = c_proposal_one(proposal, item);
 
-  for (i = c_proposal_item_find(proposal, name); c_proposal_item_check(proposal, i, name); i++) {
-    CProposalReason reason =
-        c_proposal_clash_create(proposal, package, name, NULL, nexus_data_arena_string_format(proposal->arena, C_FAULT_NAME_TAKEN, name));
+  /* A package that provides the name of an installed package never loads with all that is enabled. */
+  if (c_proposal_item_find(proposal, name) < proposal->item_count) {
+    const char *detail   = nexus_data_arena_string_format(proposal->arena, C_FAULT_NAME_TAKEN, name);
+    uint32      position = c_proposal_position_get(proposal, name);
+    boolean     is_later = position < proposal->wanted_count && position > c_proposal_position_get(proposal, package);
 
-    /* A package that provides its own name never loads. */
-    when[1] = c_proposal_one(proposal, i);
-    (void)c_proposal_constraint_add(proposal, when, nexus_strings_string_equals(package, name) ? 1U : 2U, &none, reason);
-
-    if (nexus_strings_string_equals(package, name)) {
-      break;
-    }
+    /* It is said of the one that a plan would leave out. */
+    (void)c_proposal_constraint_add(proposal, when, 1U, &none,
+                                    is_later ? c_proposal_clash_create(proposal, package, name, NULL, detail)
+                                             : c_proposal_reason_create(proposal, CIK_INCOMPATIBLE, package, name, detail));
   }
 
   if (!c_manifest_provision_is_exclusive(entry)) {

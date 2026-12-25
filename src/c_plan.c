@@ -50,7 +50,8 @@ typedef struct CPlanWaiver {
 /* Two packages that cannot both load. */
 typedef struct CPlanClash {
   uint32      loser; /* the node count when there is none */
-  uint32      other;
+  uint32      other;           /* the node count for a package that is not enabled */
+  const char *name;            /* that package's identifier, then */
   const char *incompatibility; /* may be NULL */
   const char *detail;
 } CPlanClash;
@@ -985,13 +986,22 @@ static CPlanClash c_plan_clash_find(const CPlan *plan, const boolean *is_loadabl
       const char *name  = nexus_json_member_text_get(entries->items[at], C_MEMBER_NAME);
       uint32      named = c_plan_node_find(plan, name);
 
-      /* The name of a package that loads: that package and this provider clash, and a package providing its own loses. */
-      if (named < plan->node_count && is_loadable[named]) {
-        found.loser           = plan->nodes[named].position > plan->nodes[i].position ? named : i;
-        found.other           = found.loser == i ? named : i;
+      /*
+      No name may be an installed package's: the provider loses, unless that
+      package is enabled after it, when it loses as the later of the two.
+      */
+      if (c_plan_installed_check(plan, name)) {
+        boolean is_later = named < plan->node_count && plan->nodes[named].package != NULL && plan->nodes[named].position > plan->nodes[i].position;
+
+        found.loser           = is_later ? named : i;
+        found.other           = is_later ? i : named;
+        found.name            = name;
         found.incompatibility = NULL;
         found.detail          = nexus_data_arena_string_format(plan->arena, C_FAULT_NAME_TAKEN, name);
-        c_plan_clash_consider(plan, &clash, &found);
+
+        if (!is_later || is_loadable[named]) {
+          c_plan_clash_consider(plan, &clash, &found);
+        }
       }
 
       if (!c_plan_exclusive_check(plan, name) || c_plan_ignored_check(plan->profile, name, NULL) ||
@@ -1024,7 +1034,7 @@ static void c_plan_clash_report(CPlan *plan, const CPlanClash *clash, boolean is
   issue.is_warning      = is_warning;
   issue.is_overridden   = is_overridden;
   issue.package         = plan->nodes[clash->loser].identifier;
-  issue.other           = plan->nodes[clash->other].identifier;
+  issue.other           = clash->other < plan->node_count ? plan->nodes[clash->other].identifier : clash->name;
   issue.incompatibility = clash->incompatibility;
   issue.detail          = clash->detail;
 
@@ -1074,17 +1084,7 @@ static void c_plan_warnings_report(CPlan *plan, const boolean *is_loadable) {
     count = c_plan_entries_get(&plan->nodes[i], C_MEMBER_PROVIDES, &entries);
 
     for (at = 0U; at < count; at++) {
-      const char *name  = nexus_json_member_text_get(entries->items[at], C_MEMBER_NAME);
-      uint32      named = c_plan_node_find(plan, name);
-      boolean     is_enabled;
-
-      /* No name may be a package's. With that package not enabled nothing is left out. */
-      is_enabled = named < plan->node_count && plan->nodes[named].package != NULL;
-
-      if (!is_enabled && c_plan_installed_check(plan, name)) {
-        c_plan_issue_report(plan, CIK_INCOMPATIBLE, TRUE, plan->nodes[i].identifier, name,
-                            nexus_data_arena_string_format(plan->arena, C_FAULT_NAME_TAKEN, name));
-      }
+      const char *name = nexus_json_member_text_get(entries->items[at], C_MEMBER_NAME);
 
       clash.loser = i;
       clash.other = c_plan_keeper_find(plan, name, is_loadable);

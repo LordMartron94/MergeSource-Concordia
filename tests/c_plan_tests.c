@@ -432,6 +432,9 @@ static void c_test_name_taken(const NexusPath *root, NexusDataArena *arena) {
   static const ConcordiaReference named[]    = {{"a", NULL}, {"ui", NULL}, {"p", NULL}};
   static const ConcordiaReference provider[] = {{"a", NULL}, {"p", NULL}, {"ui", NULL}};
   static const ConcordiaReference disabled[] = {{"a", NULL}, {"p", NULL}};
+  static const CTestPackage       broken[]   = {{"p", "1.0.0", "\"provides\":[{\"name\":\"ui\"}]"},
+                                                {"ui", "1.0.0", "\"requires\":[{\"id\":\"gone\"}]"}};
+  static const ConcordiaReference provider_after[] = {{"ui", NULL}, {"p", NULL}};
   static const CTestPackage       itself[]   = {{"a", "1.0.0", "\"provides\":[{\"name\":\"a\"}]"}};
   static const ConcordiaReference only_a[]   = {{"a", NULL}};
 
@@ -441,7 +444,12 @@ static void c_test_name_taken(const NexusPath *root, NexusDataArena *arena) {
               "\nPackage ui is incompatible with p: ui is both a package and a provided name."
               "\nPackage a was left out because ui was left out.");
   /* The name may not be a package's, whether that one is enabled or only installed. */
-  C_TEST_PLAN("package_disabled", taken, disabled, "p@1.0.0 a@1.0.0\nPackage p is incompatible with ui: ui is both a package and a provided name.");
+  C_TEST_PLAN("package_disabled", taken, disabled,
+              "\nPackage p is incompatible with ui: ui is both a package and a provided name."
+              "\nPackage a was left out because p was left out.");
+  C_TEST_PLAN("package_broken", broken, provider_after,
+              "\nPackage ui requires gone, which is missing."
+              "\nPackage p is incompatible with ui: ui is both a package and a provided name.");
   C_TEST_PLAN("own_name", itself, only_a, "\nPackage a is incompatible with a: a is both a package and a provided name.");
 }
 

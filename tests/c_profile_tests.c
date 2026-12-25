@@ -162,6 +162,7 @@ static void c_test_malformed(const NexusPath *root, NexusDataArena *arena) {
                                       C_TEST_OPENING "\"enabled\":[{}]}",
                                       C_TEST_OPENING "\"enabled\":[{\"id\":\"a\",\"colour\":1}]}",
                                       C_TEST_OPENING "\"enabled\":[{\"id\":\"a\",\"version\":1}]}",
+                                      C_TEST_OPENING "\"enabled\":[{\"id\":\"a\"},{\"id\":\"b\"},{\"id\":\"a\",\"version\":\"1.0.0\"}]}",
                                       C_TEST_OPENING "\"overrides\":[{\"subject\":\"a\"}]}",
                                       C_TEST_OPENING "\"overrides\":[{\"kind\":\"ignore-resolver\"}]}",
                                       C_TEST_OPENING "\"overrides\":[{\"kind\":\"ignore-trust\",\"subject\":\"a\"}]}",

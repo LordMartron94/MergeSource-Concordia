@@ -13,6 +13,7 @@
 #define C_PROFILE_NOT_OBJECT   "it is not an object"
 #define C_PROFILE_UNKNOWN_KIND "there is an override of an unknown kind"
 #define C_PROFILE_NO_OTHER     "there is an override without the \"other\" its kind needs"
+#define C_PROFILE_TWICE        "\"enabled\" names \"%s\" twice"
 
 /* The override kinds as a profile file names them, in the order of ConcordiaOverrideKind. */
 static const char *const c_profile_kinds[] = {"ignore-incompatibility", "ignore-version", "ignore-resolver", "choose-provider", "order-after"};
@@ -165,6 +166,7 @@ static const char *c_profile_take(NexusDataArena *arena, const NexusJson *tree, 
   const char         *kind;
   uint32              count;
   uint32              number;
+  uint32              at;
   uint32              i;
 
   count      = enabled == NULL ? 0U : enabled->count;
@@ -173,6 +175,12 @@ static const char *c_profile_take(NexusDataArena *arena, const NexusJson *tree, 
   for (i = 0U; i < count; i++) {
     references[i].identifier = nexus_json_member_text_get(enabled->items[i], C_MEMBER_ID);
     references[i].version    = nexus_json_member_text_get(enabled->items[i], C_MEMBER_VERSION);
+
+    for (at = 0U; at < i; at++) {
+      if (nexus_strings_string_equals(references[at].identifier, references[i].identifier)) {
+        return nexus_data_arena_string_format(arena, C_PROFILE_TWICE, references[i].identifier);
+      }
+    }
   }
 
   profile->name          = nexus_json_member_text_get(tree, C_MEMBER_NAME);

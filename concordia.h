@@ -417,15 +417,17 @@ A profile file is JSON:
   }
 The kinds are "ignore-incompatibility", "ignore-version", "ignore-resolver",
 "choose-provider" and "order-after". "ignore-version", "choose-provider" and
-"order-after" need "other".
+"order-after" need "other". "enabled" names an identifier once; a file that
+names one twice is refused. Of two references to one identifier in a profile
+that the application built, the first holds.
 */
 /*
 Summary: concordia_profile_read reads a profile. A missing file is not an error:
   the profile is empty and *out_found FALSE.
 Ownership: everything out_profile points to lives in arena.
 Errors: a NULL argument asserts. Returns NEXUS_JSON_ERROR_REFUSED for a file that
-  is not JSON, has another format number, a member or kind that is not above or
-  lacks one that is needed, and an OS error for I/O. out_profile is then empty
+  is not JSON, has another format number, a member or kind that is not above,
+  lacks one that is needed or enables an identifier twice, and an OS error for I/O. out_profile is then empty
   and *out_found FALSE.
 */
 extern NEXUS_NODISCARD NexusError *concordia_profile_read(NexusDataArena *arena, const NexusPath *path, ConcordiaProfile *out_profile,
@@ -523,10 +525,11 @@ Description:
   provider calls "exclusive" is such an incompatibility among its providers, with
   the name as its identifier and any range resolving it: the one chosen with
   COK_CHOOSE_PROVIDER is kept, else the one enabled first. Without that choice,
-  what requires the name is left out too. A provided name that is the identifier
-  of a package that would load is the same kind of clash between the two. A
-  provided name that is the identifier of a package installed and not enabled is
-  a CIK_INCOMPATIBLE warning about the provider, which loads.
+  what requires the name is left out too.
+  No provided name may be the identifier of an installed package: its provider
+  is left out, CIK_INCOMPATIBLE with the name in other, also when that package
+  is not enabled. When it is enabled after the provider, it is the later of the
+  two and is the one left out.
   A package that provides a name it requires itself meets that requirement.
   COK_IGNORE_VERSION accepts the version there is for one requirement or use.
   COK_IGNORE_INCOMPATIBILITY lets every party of an incompatibility, or of an
