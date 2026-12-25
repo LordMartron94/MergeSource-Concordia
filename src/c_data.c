@@ -4,16 +4,12 @@
 #include "./c_internal.h"
 
 /* How a JSON number that is not a whole one is written. */
-#define C_NUMBER_POINT            "."
-#define C_NUMBER_EXPONENT         "e"
-#define C_NUMBER_EXPONENT_CAPITAL "E"
-#define C_NUMBER_FRACTION_ZERO    ".0"
+#define C_NUMBER_FRACTION_ZERO ".0"
 
-/* Between the type, record and field of an issue's detail. */
-#define C_DATA_SEPARATOR "/"
+/* A field, as an issue's detail names it. */
+#define C_DATA_FIELD_NAME "%s/%s/%s"
 
-#define C_FAULT_NOT_JSON     "not valid JSON ("
-#define C_FAULT_NOT_JSON_END ")"
+#define C_FAULT_NOT_JSON     "not valid JSON (%s)"
 #define C_FAULT_NOT_ARRAY    "not an array of operations"
 #define C_FAULT_RECORD_THERE "there is such a record already"
 #define C_FAULT_NO_RECORD    "there is no such record"
@@ -33,7 +29,7 @@ typedef struct CDataField {
   uint32         step_capacity;
 } CDataField;
 
-/* The name comes first, for c_path_compare. A removed record stays for its history. */
+/* The name comes first, for nexus_strings_string_pointer_compare. A removed record stays for its history. */
 typedef struct CDataRecord {
   const char *name;
   boolean     is_present;
@@ -45,7 +41,7 @@ typedef struct CDataRecord {
   const NexusJson *value; /* the record after all patches; NULL when it is not present */
 } CDataRecord;
 
-/* The name comes first, for c_path_compare. */
+/* The name comes first, for nexus_strings_string_pointer_compare. */
 typedef struct CDataType {
   const char *name;
 
@@ -87,31 +83,33 @@ static void *c_data_named_find(void *items, uint32 count, uint_large element_siz
 
   view = nexus_data_array_view_create(items, element_size, count);
 
-  if (!nexus_data_array_binary_search(&view, (const void *)&name, c_path_compare, NULL, out_index)) {
+  if (!nexus_data_array_binary_search(&view, (const void *)&name, nexus_strings_string_pointer_compare, NULL, out_index)) {
     return NULL;
   }
 
   return (byte *)items + (*out_index * element_size);
 }
 
-/* Summary: the element of a name in such an array, added in its place when there is none. */
-static void *c_data_named_get(NexusDataArena *arena, void **items, uint32 *count, uint32 *capacity, uint_large element_size, const void *element) {
+/*
+Summary: gives such an array with an element of element's name, which is added in
+  its place when there is none; out_index is where it then is.
+*/
+static void *c_data_named_get(NexusDataArena *arena, void *items, uint32 *count, uint32 *capacity, uint_large element_size, const void *element,
+                              uint_large *out_index) {
   const char *name = *(const char *const *)element;
-  uint_large  index;
+  byte       *grown;
   byte       *at;
 
-  at = (byte *)c_data_named_find(*items, *count, element_size, name, &index);
-
-  if (at != NULL) {
-    return at;
+  if (c_data_named_find(items, *count, element_size, name, out_index) != NULL) {
+    return items;
   }
 
-  c_list_append(arena, items, count, capacity, element, element_size);
-  at = (byte *)*items + (index * element_size);
-  nexus_memory_bytes_move(at, at + element_size, (*count - 1U - index) * element_size);
+  grown = (byte *)nexus_data_arena_array_append(arena, items, count, capacity, element, element_size);
+  at    = grown + (*out_index * element_size);
+  nexus_memory_bytes_move(at, at + element_size, (*count - 1U - *out_index) * element_size);
   nexus_memory_bytes_copy(element, at, element_size);
 
-  return at;
+  return grown;
 }
 
 static CDataRecord *c_data_record_find(const ConcordiaData *data, const char *type_name, const char *record_name) {
@@ -132,17 +130,21 @@ static CDataRecord *c_data_record_get(ConcordiaData *data, const char *type_name
   CDataType   new_type;
   CDataRecord new_record;
   CDataType  *type;
+  uint_large  index;
 
   nexus_memory_bytes_clear(&new_type, NEXUS_SIZEOF(new_type));
   nexus_memory_bytes_clear(&new_record, NEXUS_SIZEOF(new_record));
   new_type.name   = type_name;
   new_record.name = record_name;
 
-  type =
-      (CDataType *)c_data_named_get(data->arena, (void **)&data->types, &data->type_count, &data->type_capacity, NEXUS_SIZEOF(new_type), &new_type);
+  data->types =
+      (CDataType *)c_data_named_get(data->arena, data->types, &data->type_count, &data->type_capacity, NEXUS_SIZEOF(new_type), &new_type, &index);
+  type = &data->types[index];
 
-  return (CDataRecord *)c_data_named_get(data->arena, (void **)&type->records, &type->record_count, &type->record_capacity, NEXUS_SIZEOF(new_record),
-                                         &new_record);
+  type->records = (CDataRecord *)c_data_named_get(data->arena, type->records, &type->record_count, &type->record_capacity, NEXUS_SIZEOF(new_record),
+                                                  &new_record, &index);
+
+  return &type->records[index];
 }
 
 static CDataField *c_data_field_find(const CDataRecord *record, const char *name) {
@@ -168,22 +170,19 @@ static CDataField *c_data_field_get(ConcordiaData *data, CDataRecord *record, co
 
   nexus_memory_bytes_clear(&new_field, NEXUS_SIZEOF(new_field));
   new_field.name = name;
-  c_list_append(data->arena, (void **)&record->fields, &record->field_count, &record->field_capacity, &new_field, NEXUS_SIZEOF(new_field));
+  record->fields = (CDataField *)nexus_data_arena_array_append(data->arena, record->fields, &record->field_count, &record->field_capacity, &new_field,
+                                                               NEXUS_SIZEOF(new_field));
 
   return &record->fields[record->field_count - 1U];
 }
 
 /* Summary: a warning about a package's patches, which leaves the package in. */
 static void c_data_issue_add(ConcordiaData *data, ConcordiaIssueKind kind, const char *package, const char *other, const char *detail) {
-  ConcordiaIssue issue;
+  ConcordiaIssue issue = c_issue_create(kind, package, other, detail);
 
-  nexus_memory_bytes_clear(&issue, NEXUS_SIZEOF(issue));
-  issue.kind       = kind;
   issue.is_warning = TRUE;
-  issue.package    = package;
-  issue.other      = other;
-  issue.detail     = detail;
-  c_list_append(data->arena, (void **)&data->issues, &data->issue_count, &data->issue_capacity, &issue, NEXUS_SIZEOF(issue));
+  data->issues     = (ConcordiaIssue *)nexus_data_arena_array_append(data->arena, data->issues, &data->issue_count, &data->issue_capacity, &issue,
+                                                                     NEXUS_SIZEOF(issue));
 }
 
 /* Summary: warns when a set discards what another package set. */
@@ -198,8 +197,7 @@ static void c_data_set_check(ConcordiaData *data, const CDataField *field, const
       continue;
     }
 
-    described = c_text_join(data->arena, operation->type, C_DATA_SEPARATOR, operation->record);
-    described = c_text_join(data->arena, described, C_DATA_SEPARATOR, operation->field);
+    described = nexus_data_arena_string_format(data->arena, C_DATA_FIELD_NAME, operation->type, operation->record, operation->field);
     c_data_issue_add(data, CIK_FIELD_SET_TWICE, package, earlier->package, described);
   }
 }
@@ -217,14 +215,9 @@ static void c_data_step_add(ConcordiaData *data, CDataField *field, const Concor
     }
   }
 
-  c_list_append(data->arena, (void **)&field->steps, &field->step_count, &field->step_capacity, step, NEXUS_SIZEOF(*step));
+  field->steps =
+      (ConcordiaStep *)nexus_data_arena_array_append(data->arena, field->steps, &field->step_count, &field->step_capacity, step, NEXUS_SIZEOF(*step));
   field->value = step->result;
-}
-
-/* Summary: TRUE for a number written without fraction or exponent, whose integer is exact. */
-static boolean c_data_number_is_whole(const NexusJson *number) {
-  return nexus_strings_string_find(number->text, C_NUMBER_POINT) == NULL && nexus_strings_string_find(number->text, C_NUMBER_EXPONENT) == NULL &&
-         nexus_strings_string_find(number->text, C_NUMBER_EXPONENT_CAPITAL) == NULL;
 }
 
 /*
@@ -243,7 +236,7 @@ static const NexusJson *c_data_number_compute(NexusDataArena *arena, ConcordiaOp
   real64             real;
   NexusError        *error;
 
-  is_whole = c_data_number_is_whole(left) && c_data_number_is_whole(right);
+  is_whole = nexus_json_number_is_integer(left) && nexus_json_number_is_integer(right);
 
   if (is_whole) {
     fits = operation == COP_ADD ? nexus_int128_add(nexus_int128_from_int64(left->integer), nexus_int128_from_int64(right->integer), &exact)
@@ -263,9 +256,10 @@ static const NexusJson *c_data_number_compute(NexusDataArena *arena, ConcordiaOp
     NexusJson written;
 
     nexus_memory_bytes_clear(&written, NEXUS_SIZEOF(written));
+    written.kind = NJK_NUMBER;
     written.text = nexus_strings_string_builder_string_get(&builder);
 
-    if (c_data_number_is_whole(&written)) {
+    if (nexus_json_number_is_integer(&written)) {
       error = nexus_strings_string_builder_append(&builder, C_NUMBER_FRACTION_ZERO);
       fits  = error->code == GLOBAL_NEXUS_ERROR_SUCCESS;
     }
@@ -425,7 +419,7 @@ static void c_data_patch_apply(ConcordiaData *data, const char *package, const C
   error = nexus_json_parse(data->arena, patch->text, patch->size, &entries);
 
   if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
-    fault = c_text_join(data->arena, C_FAULT_NOT_JSON, error->message, C_FAULT_NOT_JSON_END);
+    fault = nexus_data_arena_string_format(data->arena, C_FAULT_NOT_JSON, error->message);
     c_data_patch_report(data, package, patch, NULL, fault);
 
     return;
@@ -495,12 +489,14 @@ static void c_data_list(ConcordiaData *data) {
   uint32 i;
   uint32 other;
 
-  data->listed = (const CDataType **)nexus_data_arena_allocate(data->arena, (uint_large)data->type_count * NEXUS_SIZEOF(*data->listed));
+  data->listed       = (const CDataType **)nexus_data_arena_allocate(data->arena, (uint_large)data->type_count * NEXUS_SIZEOF(*data->listed));
+  data->listed_count = 0U;
 
   for (i = 0U; i < data->type_count; i++) {
     CDataType *type = &data->types[i];
 
     type->present_names = (const char **)nexus_data_arena_allocate(data->arena, (uint_large)type->record_count * NEXUS_SIZEOF(*type->present_names));
+    type->present_count = 0U;
 
     for (other = 0U; other < type->record_count; other++) {
       CDataRecord *record = &type->records[other];
@@ -527,8 +523,16 @@ ConcordiaData *concordia_data_compute(NexusDataArena *arena, const ConcordiaCata
 
   NEXUS_PROGRAM_PRECONDITION(arena != NULL && catalog != NULL && plan != NULL, "concordia_data_compute: NULL argument");
 
-  data        = (ConcordiaData *)nexus_data_arena_allocate(arena, NEXUS_SIZEOF(*data));
-  data->arena = arena;
+  data                 = (ConcordiaData *)nexus_data_arena_allocate(arena, NEXUS_SIZEOF(*data));
+  data->arena          = arena;
+  data->types          = NULL;
+  data->type_count     = 0U;
+  data->type_capacity  = 0U;
+  data->listed         = NULL;
+  data->listed_count   = 0U;
+  data->issues         = NULL;
+  data->issue_count    = 0U;
+  data->issue_capacity = 0U;
 
   for (i = 0U; i < plan->count; i++) {
     /* The public part comes first in the catalog's packages. */

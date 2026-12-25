@@ -9,7 +9,6 @@
 #define C_PROFILE_MEMBER_SUBJECT   "subject"
 #define C_PROFILE_MEMBER_OTHER     "other"
 
-#define C_PROFILE_REFUSAL      "'%s': %s"
 #define C_PROFILE_NOT_JSON     "it is not valid JSON"
 #define C_PROFILE_NOT_OBJECT   "it is not an object"
 #define C_PROFILE_UNKNOWN_KIND "there is an override of an unknown kind"
@@ -44,17 +43,24 @@ The edits never write into an array the profile already has: they build a new
 one, so that a copy of a ConcordiaProfile made before an edit stays as it was.
 */
 
-/* Summary: a copy of text in the arena; NULL stays NULL. */
-static const char *c_profile_text_copy(NexusDataArena *arena, const char *text) {
-  if (text == NULL) {
-    return NULL;
-  }
-
-  return nexus_data_arena_text_copy(arena, text, nexus_strings_string_length_get(text));
+static boolean c_profile_override_equals(const ConcordiaOverride *left, const ConcordiaOverride *right) {
+  return left->kind == right->kind && nexus_strings_string_equals_nullable(left->subject, right->subject) &&
+         nexus_strings_string_equals_nullable(left->other, right->other);
 }
 
-static boolean c_profile_override_equals(const ConcordiaOverride *left, const ConcordiaOverride *right) {
-  return left->kind == right->kind && c_text_equals(left->subject, right->subject) && c_text_equals(left->other, right->other);
+boolean c_profile_override_check(const ConcordiaProfile *profile, ConcordiaOverrideKind kind, const char *subject, const char *other) {
+  uint32 i;
+
+  for (i = 0U; i < profile->override_count; i++) {
+    const ConcordiaOverride *override = &profile->overrides[i];
+
+    if (override->kind == kind && nexus_strings_string_equals(override->subject, subject) &&
+        (other == NULL || (override->other != NULL && nexus_strings_string_equals(override->other, other)))) {
+      return TRUE;
+    }
+  }
+
+  return FALSE;
 }
 
 void concordia_profile_enable(NexusDataArena *arena, ConcordiaProfile *profile, const char *identifier, const char *version) {
@@ -77,8 +83,8 @@ void concordia_profile_enable(NexusDataArena *arena, ConcordiaProfile *profile, 
     nexus_memory_bytes_copy(profile->enabled, enabled, (uint_large)profile->enabled_count * NEXUS_SIZEOF(*enabled));
   }
 
-  enabled[at].identifier = c_profile_text_copy(arena, identifier);
-  enabled[at].version    = c_profile_text_copy(arena, version);
+  enabled[at].identifier = nexus_data_arena_string_copy(arena, identifier);
+  enabled[at].version    = nexus_data_arena_string_copy(arena, version);
 
   profile->enabled       = enabled;
   profile->enabled_count = count;
@@ -123,8 +129,8 @@ void concordia_profile_override_add(NexusDataArena *arena, ConcordiaProfile *pro
   }
 
   overrides[profile->override_count].kind    = override->kind;
-  overrides[profile->override_count].subject = c_profile_text_copy(arena, override->subject);
-  overrides[profile->override_count].other   = c_profile_text_copy(arena, override->other);
+  overrides[profile->override_count].subject = nexus_data_arena_string_copy(arena, override->subject);
+  overrides[profile->override_count].other   = nexus_data_arena_string_copy(arena, override->other);
 
   profile->overrides = overrides;
   profile->override_count++;
@@ -234,7 +240,7 @@ NexusError *concordia_profile_read(NexusDataArena *arena, const NexusPath *path,
   nexus_memory_deallocate(bytes);
 
   if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
-    return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_NEXUS_JSON_ERROR_REFUSED, C_PROFILE_REFUSAL, path->buffer, C_PROFILE_NOT_JSON);
+    return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_NEXUS_JSON_ERROR_REFUSED, C_REFUSAL, path->buffer, C_PROFILE_NOT_JSON);
   }
 
   fault = tree->kind == NJK_OBJECT ? c_manifest_form_check(arena, tree, c_profile_members) : C_PROFILE_NOT_OBJECT;
@@ -246,7 +252,7 @@ NexusError *concordia_profile_read(NexusDataArena *arena, const NexusPath *path,
   }
 
   if (fault != NULL) {
-    return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_NEXUS_JSON_ERROR_REFUSED, C_PROFILE_REFUSAL, path->buffer, fault);
+    return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_NEXUS_JSON_ERROR_REFUSED, C_REFUSAL, path->buffer, fault);
   }
 
   *out_profile = profile;

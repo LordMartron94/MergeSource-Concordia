@@ -337,7 +337,8 @@ static void c_test_name_taken(const NexusPath *root, NexusDataArena *arena) {
   test.allowed = CONCORDIA_PROPOSE_IGNORE;
   C_TEST_PROPOSE("taken", test, "impossible\nPackage b is incompatible with a: b is both a package and a provided name.");
   test.allowed = CONCORDIA_PROPOSE_DISABLE;
-  C_TEST_PROPOSE("taken_disabled", test, "proposed\ndisable b from 1.0.0");
+  C_TEST_PROPOSE("taken_disabled", test,
+                 "proposed\ndisable b from 1.0.0\nPackage a is incompatible with b: b is both a package and a provided name.");
 }
 
 /*

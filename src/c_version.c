@@ -145,3 +145,23 @@ boolean c_version_range_parse(const char *text, NexusSemanticVersion version, bo
 
   return TRUE;
 }
+
+NexusSemanticVersion c_version_verified_parse(const char *text) {
+  NexusSemanticVersion version = 0U;
+
+  if (!c_version_parse(text, &version)) {
+    NEXUS_PROGRAM_PANIC("the version \"%s\" of a verified manifest does not parse", text);
+  }
+
+  return version;
+}
+
+boolean c_version_range_holds(const char *range, NexusSemanticVersion version) {
+  boolean holds = TRUE;
+
+  if (range != NULL && !c_version_range_parse(range, version, &holds)) {
+    NEXUS_PROGRAM_PANIC("the version range \"%s\" of a verified manifest does not parse", range);
+  }
+
+  return holds;
+}

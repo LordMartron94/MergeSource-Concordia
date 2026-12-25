@@ -1,6 +1,7 @@
 #include <nexus.h>
 
 #include "../concordia.h"
+#include "./c_internal.h"
 
 #define C_ISSUE_OPENING         "Package %s "
 #define C_ISSUE_REJECTED        "was rejected"
@@ -23,6 +24,7 @@
 #define C_ISSUE_ROOT            ", starting with %s"
 #define C_ISSUE_LOAD            "failed to load"
 #define C_ISSUE_HOOK_REFUSED    "has a hook that was not added, on %s"
+#define C_ISSUE_POINT_REFUSED   "has a hook point that was refused, %s"
 #define C_ISSUE_INCOMPATIBILITY " (%s)"
 #define C_ISSUE_RESOLVER        ", resolved by %s"
 #define C_ISSUE_OVERRIDDEN      ", which the profile overrides"
@@ -36,6 +38,18 @@ static void c_issue_append_check(NexusError *error) {
   if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
     NEXUS_PROGRAM_PANIC_ERROR(error);
   }
+}
+
+ConcordiaIssue c_issue_create(ConcordiaIssueKind kind, const char *package, const char *other, const char *detail) {
+  ConcordiaIssue issue;
+
+  nexus_memory_bytes_clear(&issue, NEXUS_SIZEOF(issue));
+  issue.kind    = kind;
+  issue.package = package;
+  issue.other   = other;
+  issue.detail  = detail;
+
+  return issue;
 }
 
 const char *concordia_issue_format(NexusDataArena *arena, const ConcordiaIssue *issue) {
@@ -121,6 +135,9 @@ const char *concordia_issue_format(NexusDataArena *arena, const ConcordiaIssue *
   case CIK_HOOK_REFUSED:
     c_issue_append_check(nexus_strings_string_builder_append_formatted(&builder, C_ISSUE_HOOK_REFUSED, other));
     break;
+  case CIK_HOOK_POINT_REFUSED:
+    c_issue_append_check(nexus_strings_string_builder_append_formatted(&builder, C_ISSUE_POINT_REFUSED, other));
+    break;
   default:
     NEXUS_PROGRAM_PANIC("unknown ConcordiaIssueKind %u", (uint32)issue->kind);
   }
@@ -187,6 +204,7 @@ boolean concordia_issue_override_get(const ConcordiaIssue *issue, ConcordiaOverr
   case CIK_REQUIREMENT_LEFT_OUT:
   case CIK_LOAD_FAILED:
   case CIK_HOOK_REFUSED:
+  case CIK_HOOK_POINT_REFUSED:
     return FALSE;
   default:
     NEXUS_PROGRAM_PANIC("unknown ConcordiaIssueKind %u", (uint32)issue->kind);

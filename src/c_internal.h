@@ -32,11 +32,16 @@
 #define C_MEMBER_POINT             "point"
 #define C_MEMBER_REPLACES          "replaces"
 
+#define C_QUOTE   "\""       /* around a name in a fault */
+#define C_REFUSAL "'%s': %s" /* a file or directory, and why it is refused */
+
+#define C_FAULT_DIFFERS "\"%s\" differs from its hash" /* a file of a package */
+
 #define C_FAULT_NOT_INSTALLED "it is not installed" /* what a profile enables and no catalog has */
 
 /* Why packages cannot load together, as a plan and a proposal both say it. */
-#define C_FAULT_EXCLUSIVE    "only one package may provide "
-#define C_FAULT_NAME_TAKEN   " is both a package and a provided name"
+#define C_FAULT_EXCLUSIVE    "only one package may provide %s"
+#define C_FAULT_NAME_TAKEN   "%s is both a package and a provided name"
 #define C_FAULT_NAME_VERSION "a provided name takes no version range"
 
 #define C_FORMAT_NUMBER 1 /* of a manifest and of a profile */
@@ -61,18 +66,6 @@ typedef struct CPackage {
   uint32  patch_count;
 } CPackage;
 
-/* One entry of a walked directory. The path comes first, for c_path_compare. */
-typedef struct CFile {
-  const char   *path; /* relative to the directory */
-  NexusPathType type;
-} CFile;
-
-typedef struct CFiles {
-  CFile *items;
-  uint32 count;
-  uint32 capacity;
-} CFiles;
-
 /* What verifying one directory found: a package, or why there is none. */
 typedef struct CVerification {
   CPackage          *package; /* NULL when the package is refused */
@@ -81,12 +74,9 @@ typedef struct CVerification {
   const char        *detail;
 } CVerification;
 
-/* ---- LIST: a growable array in an arena ---- */
-
-/* Summary: appends a copy of element to the array at *items. */
-extern void c_list_append(NexusDataArena *arena, void **items, uint32 *count, uint32 *capacity, const void *element, uint_large element_size);
-
-/* ---- VERSION ---- */
+/* ---------------------------------------------------------------------------- */
+/* VERSION                                                                       */
+/* ---------------------------------------------------------------------------- */
 
 /* Summary: reads "major.minor.patch", each at most 65535 and without a leading zero. */
 extern boolean c_version_parse(const char *text, NexusSemanticVersion *out_version);
@@ -99,48 +89,22 @@ Summary: reads a version range: "*", "^x.y.z" (at least that version, same
 */
 extern boolean c_version_range_parse(const char *text, NexusSemanticVersion version, boolean *out_holds);
 
-/* ---- TEXT ---- */
+/* Summary: a version of a verified manifest, which parses; panics else. */
+extern NexusSemanticVersion c_version_verified_parse(const char *text);
 
-/* Summary: the three texts as one, in the arena. */
-extern const char *c_text_join(NexusDataArena *arena, const char *before, const char *middle, const char *after);
+/* Summary: TRUE when version is in a range of a verified manifest; NULL takes every version. */
+extern boolean c_version_range_holds(const char *range, NexusSemanticVersion version);
 
-/* Summary: TRUE when both are NULL or both the same text. */
-extern boolean c_text_equals(const char *left, const char *right);
+/* ---------------------------------------------------------------------------- */
+/* ISSUE                                                                         */
+/* ---------------------------------------------------------------------------- */
 
-/*
-Summary: orders elements that begin with a path, or are one, by the path's bytes.
-*/
-static NEXUS_MAYBE_UNUSED int32 c_path_compare(const void *left, const void *right, void *user_data) {
-  const byte *first  = *(const byte *const *)left;
-  const byte *second = *(const byte *const *)right;
+/* Summary: an issue of one package that leaves it out; other and detail may be NULL. */
+extern ConcordiaIssue c_issue_create(ConcordiaIssueKind kind, const char *package, const char *other, const char *detail);
 
-  (void)user_data;
-
-  for (;;) {
-    if (*first == '\0' || *first != *second) {
-      break;
-    }
-
-    first++;
-    second++;
-  }
-
-  return (int32)*first - (int32)*second;
-}
-
-/* ---- FILES ---- */
-
-/* Summary: the entries of a directory, sorted by path, links named as links. */
-extern NEXUS_NODISCARD NexusError *c_files_collect(NexusDataArena *arena, const NexusPath *directory, boolean is_recursive, CFiles *out_files);
-
-/*
-Summary: reads a regular file below a resolved directory, following no link.
-  A 0 follows the bytes.
-*/
-extern NEXUS_NODISCARD NexusError *c_files_read(NexusDataArena *arena, const NexusPath *directory, const char *relative, byte **out_bytes,
-                                                uint_large *out_size);
-
-/* ---- MANIFEST ---- */
+/* ---------------------------------------------------------------------------- */
+/* MANIFEST                                                                      */
+/* ---------------------------------------------------------------------------- */
 
 typedef enum CMemberKind {
   CMK_FORMAT,     /* the format number */
@@ -154,6 +118,7 @@ typedef enum CMemberKind {
   CMK_STRINGS, /* an array of strings */
   CMK_OBJECTS, /* an array of objects of the listed members */
   CMK_TABLE,   /* any object */
+  CMK_ANY,     /* any value */
   CMK_HASHES   /* an object of paths and SHA-256 digests */
 } CMemberKind;
 
@@ -178,7 +143,15 @@ extern const char *c_manifest_check(NexusDataArena *arena, const NexusJson *mani
 /* Summary: NULL when the binary and every patch file the manifest names are among files, else what is wrong. */
 extern const char *c_manifest_references_check(NexusDataArena *arena, const NexusJson *manifest, const char *const *files, uint32 file_count);
 
-/* ---- INTERFACES ---- */
+/* Summary: the entry of a package's "provides" for name, or NULL. */
+extern const NexusJson *c_manifest_provision_find(const ConcordiaPackage *package, const char *name);
+
+/* Summary: TRUE when an entry of "provides" calls its name exclusive. */
+extern boolean c_manifest_provision_is_exclusive(const NexusJson *provision);
+
+/* ---------------------------------------------------------------------------- */
+/* INTERFACES                                                                    */
+/* ---------------------------------------------------------------------------- */
 
 /*
 Summary: writes what an admitted plugin declares, as a manifest's "interfaces"
@@ -189,7 +162,9 @@ extern void c_interfaces_write(NexusJsonWriter *writer, PPluginLoader *loader, P
 /* Summary: NULL when the admitted plugin records this identifier and version, else C_FAULT_IDENTITY. */
 extern const char *c_interfaces_identity_check(PPluginLoader *loader, PPlugin *plugin, const char *identifier, NexusSemanticVersion version);
 
-/* ---- PATCH ---- */
+/* ---------------------------------------------------------------------------- */
+/* PATCH                                                                         */
+/* ---------------------------------------------------------------------------- */
 
 /* One operation of a patch file. field and value are NULL where the operation takes none. */
 typedef struct CPatchOperation {
@@ -203,7 +178,9 @@ typedef struct CPatchOperation {
 /* Summary: reads one entry of a patch file. NULL, or what is wrong with its form. */
 extern const char *c_patch_operation_read(NexusDataArena *arena, const NexusJson *entry, CPatchOperation *out_operation);
 
-/* ---- HOOKS: the points and hooks of one session, in the order they arrived ---- */
+/* ---------------------------------------------------------------------------- */
+/* HOOKS: the points and hooks of one session, in the order they arrived         */
+/* ---------------------------------------------------------------------------- */
 
 /* A declared hook point. */
 typedef struct CHookPoint {
@@ -254,12 +231,16 @@ Summary: drops what entry number and later ones added. Entries arrive in plan
 */
 extern void c_hooks_forget(CHooks *hooks, uint32 entry);
 
-/* ---- SESSION ---- */
+/* ---------------------------------------------------------------------------- */
+/* SESSION                                                                       */
+/* ---------------------------------------------------------------------------- */
 
 /* Summary: TRUE when the session was to load the package and did not. */
 extern boolean c_session_package_is_left_out(const ConcordiaSession *session, const char *identifier);
 
-/* ---- TRUST ---- */
+/* ---------------------------------------------------------------------------- */
+/* TRUST                                                                         */
+/* ---------------------------------------------------------------------------- */
 
 /*
 Summary: holds a manifest's signature against the trust. out_fault is NULL when
@@ -269,7 +250,9 @@ extern NEXUS_NODISCARD NexusError *c_trust_signature_check(NexusDataArena *arena
                                                            const byte *manifest, uint_large manifest_size, const byte *signature,
                                                            uint_large signature_size, const char **out_fault);
 
-/* ---- PACKAGE ---- */
+/* ---------------------------------------------------------------------------- */
+/* PACKAGE                                                                       */
+/* ---------------------------------------------------------------------------- */
 
 /*
 Summary: reads and verifies the package in a directory. What is wrong with the
@@ -287,10 +270,16 @@ Summary: verifies a package the application supplies, which has no files: its
 */
 extern void c_package_memory_verify(NexusDataArena *arena, const char *manifest_json, const char *patches_json, CVerification *out_verification);
 
-/* ---- PLAN: the rules of a plan that a proposal holds its choices to ---- */
+/* ---------------------------------------------------------------------------- */
+/* PROFILE                                                                       */
+/* ---------------------------------------------------------------------------- */
 
 /* Summary: TRUE when the profile has an override of kind on subject, and on other when that is not NULL. */
-extern boolean c_plan_override_check(const ConcordiaProfile *profile, ConcordiaOverrideKind kind, const char *subject, const char *other);
+extern boolean c_profile_override_check(const ConcordiaProfile *profile, ConcordiaOverrideKind kind, const char *subject, const char *other);
+
+/* ---------------------------------------------------------------------------- */
+/* PLAN: the rules of a plan that a proposal holds its choices to                */
+/* ---------------------------------------------------------------------------- */
 
 /*
 Summary: TRUE when the profile ignores the incompatibility at this version. The
@@ -298,9 +287,6 @@ Summary: TRUE when the profile ignores the incompatibility at this version. The
   exclusive name has no version, NULL, so any of the name's overrides takes it.
 */
 extern boolean c_plan_ignored_check(const ConcordiaProfile *profile, const char *incompatibility, const NexusSemanticVersion *version);
-
-/* Summary: the entry of a package's "provides" for name, or NULL. */
-extern const NexusJson *c_plan_provision_find(const ConcordiaPackage *package, const char *name);
 
 /*
 Summary: TRUE when the package's "resolves" takes the incompatibility at this

@@ -41,12 +41,11 @@ static void c_test_package_add(const NexusPath *root, NexusDataArena *arena) {
 Summary: writes files into a new directory below root, adds it and requires one
   issue of kind whose detail contains fault, and no package.
 */
-static void c_test_refused(const NexusPath *root, NexusDataArena *arena, const NexusPath *directory, const ConcordiaTrust *trust,
-                           ConcordiaIssueKind kind, const char *fault, int line) {
+static void c_test_refused(NexusDataArena *arena, const NexusPath *directory, const ConcordiaTrust *trust, ConcordiaIssueKind kind, const char *fault,
+                           int line) {
   ConcordiaCatalog *catalog;
   ConcordiaIssues   issues;
 
-  (void)root;
   catalog = concordia_catalog_create(arena);
   c_test_succeed(concordia_catalog_package_add(catalog, directory, trust));
   issues = concordia_catalog_issues_get(catalog);
@@ -116,12 +115,12 @@ static void c_test_manifests(const NexusPath *root, NexusDataArena *arena) {
 
   for (i = 0U; i < NEXUS_SIZEOF(cases) / NEXUS_SIZEOF(cases[0]); i++) {
     c_test_file_write(&directory, "concordia.json", cases[i].text);
-    c_test_refused(root, arena, &directory, &trust, CIK_REJECTED_MANIFEST, cases[i].fault, cases[i].line);
+    c_test_refused(arena, &directory, &trust, CIK_REJECTED_MANIFEST, cases[i].fault, cases[i].line);
   }
 
   directory = c_test_path(root, "empty");
   c_test_succeed(nexus_filesystem_directory_create(&directory));
-  c_test_refused(root, arena, &directory, &trust, CIK_REJECTED_MANIFEST, "no concordia.json", __LINE__);
+  c_test_refused(arena, &directory, &trust, CIK_REJECTED_MANIFEST, "no concordia.json", __LINE__);
 }
 
 /* Summary: a manifest with every member is accepted. */
@@ -177,16 +176,16 @@ static void c_test_files(const NexusPath *root, NexusDataArena *arena) {
 
   directory = c_test_listing_create(root, "changed");
   c_test_file_write(&directory, "sub/data.txt", "datb");
-  c_test_refused(root, arena, &directory, &trust, CIK_REJECTED_MANIFEST, "\"sub/data.txt\" differs from its hash", __LINE__);
+  c_test_refused(arena, &directory, &trust, CIK_REJECTED_MANIFEST, "\"sub/data.txt\" differs from its hash", __LINE__);
 
   directory = c_test_listing_create(root, "missing");
   path      = c_test_path(&directory, "sub/data.txt");
   c_test_succeed(nexus_filesystem_file_delete(&path));
-  c_test_refused(root, arena, &directory, &trust, CIK_REJECTED_MANIFEST, "\"sub/data.txt\" is missing", __LINE__);
+  c_test_refused(arena, &directory, &trust, CIK_REJECTED_MANIFEST, "\"sub/data.txt\" is missing", __LINE__);
 
   directory = c_test_listing_create(root, "unlisted");
   c_test_file_write(&directory, "sub/extra.txt", "x");
-  c_test_refused(root, arena, &directory, &trust, CIK_REJECTED_MANIFEST, "\"sub/extra.txt\" is not listed", __LINE__);
+  c_test_refused(arena, &directory, &trust, CIK_REJECTED_MANIFEST, "\"sub/extra.txt\" is not listed", __LINE__);
 
   /* A listed file replaced by a link to the same bytes outside the package. */
   directory = c_test_listing_create(root, "linked_file");
@@ -195,20 +194,20 @@ static void c_test_files(const NexusPath *root, NexusDataArena *arena) {
   target = c_test_path(root, "outside.txt");
   c_test_succeed(nexus_filesystem_file_delete(&path));
   C_TEST_REQUIRE(symlink(target.buffer, path.buffer) == 0);
-  c_test_refused(root, arena, &directory, &trust, CIK_REJECTED_MANIFEST, "\"sub/data.txt\" is a link", __LINE__);
+  c_test_refused(arena, &directory, &trust, CIK_REJECTED_MANIFEST, "\"sub/data.txt\" is a link", __LINE__);
 
   /* A link to a directory, and a manifest that is itself a link. */
   directory = c_test_listing_create(root, "linked_directory");
   path      = c_test_path(&directory, "out");
   C_TEST_REQUIRE(symlink(root->buffer, path.buffer) == 0);
-  c_test_refused(root, arena, &directory, &trust, CIK_REJECTED_MANIFEST, "\"out\" is a link", __LINE__);
+  c_test_refused(arena, &directory, &trust, CIK_REJECTED_MANIFEST, "\"out\" is a link", __LINE__);
 
   directory = c_test_listing_create(root, "linked_manifest");
   path      = c_test_path(&directory, "concordia.json");
   target    = c_test_path(root, "outside.json");
   c_test_succeed(nexus_filesystem_path_rename(&path, &target));
   C_TEST_REQUIRE(symlink(target.buffer, path.buffer) == 0);
-  c_test_refused(root, arena, &directory, &trust, CIK_REJECTED_MANIFEST, "\"concordia.json\" is a link", __LINE__);
+  c_test_refused(arena, &directory, &trust, CIK_REJECTED_MANIFEST, "\"concordia.json\" is a link", __LINE__);
 }
 
 /* Summary: what the catalog holds does not follow the files, and a directory that cannot be read is an error. */
@@ -305,20 +304,20 @@ static void c_test_trust(const NexusPath *root, NexusDataArena *arena) {
 
   for (i = 0U; i < NEXUS_SIZEOF(outside) / NEXUS_SIZEOF(outside[0]); i++) {
     signers[0] = c_test_signer(seed, outside[i]);
-    c_test_refused(root, arena, &directory, &trust, CIK_UNTRUSTED, "not trusted for \"acme.tools.saw\"", __LINE__);
+    c_test_refused(arena, &directory, &trust, CIK_UNTRUSTED, "not trusted for \"acme.tools.saw\"", __LINE__);
   }
 
   signers[0] = c_test_signer(other, "acme.*");
-  c_test_refused(root, arena, &directory, &trust, CIK_UNTRUSTED, "no trusted key", __LINE__);
-  c_test_refused(root, arena, &directory, &no_one, CIK_UNTRUSTED, "no trusted key", __LINE__);
+  c_test_refused(arena, &directory, &trust, CIK_UNTRUSTED, "no trusted key", __LINE__);
+  c_test_refused(arena, &directory, &no_one, CIK_UNTRUSTED, "no trusted key", __LINE__);
   /* allow_unsigned accepts a package without a signature, not one whose signature nobody vouches for. */
-  c_test_refused(root, arena, &directory, &anyone, CIK_UNTRUSTED, "no trusted key", __LINE__);
+  c_test_refused(arena, &directory, &anyone, CIK_UNTRUSTED, "no trusted key", __LINE__);
 
   signers[0] = c_test_signer(seed, "acme.*");
 
   /* One byte of a file, then of the manifest, then of the signature. */
   c_test_file_write(&directory, "data/table.txt", "datA");
-  c_test_refused(root, arena, &directory, &trust, CIK_REJECTED_MANIFEST, "\"data/table.txt\" differs from its hash", __LINE__);
+  c_test_refused(arena, &directory, &trust, CIK_REJECTED_MANIFEST, "\"data/table.txt\" differs from its hash", __LINE__);
   c_test_file_write(&directory, "data/table.txt", C_TEST_DATA);
 
   /* The manifest reads as before but for one letter of the name. */
@@ -328,19 +327,19 @@ static void c_test_trust(const NexusPath *root, NexusDataArena *arena) {
   letter[0] = 'C';
   c_test_file_write(&directory, "concordia.json", text);
   nexus_memory_deallocate(text);
-  c_test_refused(root, arena, &directory, &trust, CIK_UNTRUSTED, "no trusted key", __LINE__);
+  c_test_refused(arena, &directory, &trust, CIK_UNTRUSTED, "no trusted key", __LINE__);
 
   c_test_succeed(concordia_package_seal(NULL, &directory, other));
   signers[0] = c_test_signer(seed, "acme.*");
-  c_test_refused(root, arena, &directory, &trust, CIK_UNTRUSTED, "no trusted key", __LINE__);
+  c_test_refused(arena, &directory, &trust, CIK_UNTRUSTED, "no trusted key", __LINE__);
 
   c_test_succeed(concordia_package_seal(NULL, &directory, seed));
   path = c_test_path(&directory, "concordia.sig");
   c_test_succeed(nexus_filesystem_bytes_write(&path, seed, NEXUS_SIZEOF(seed)));
-  c_test_refused(root, arena, &directory, &trust, CIK_UNTRUSTED, "not a 64-byte signature", __LINE__);
+  c_test_refused(arena, &directory, &trust, CIK_UNTRUSTED, "not a 64-byte signature", __LINE__);
 
   c_test_succeed(nexus_filesystem_file_delete(&path));
-  c_test_refused(root, arena, &directory, &trust, CIK_UNTRUSTED, "not signed", __LINE__);
+  c_test_refused(arena, &directory, &trust, CIK_UNTRUSTED, "not signed", __LINE__);
   catalog = concordia_catalog_create(arena);
   c_test_succeed(concordia_catalog_package_add(catalog, &directory, &anyone));
   C_TEST_REQUIRE(concordia_catalog_package_count(catalog) == 1U && !concordia_catalog_package_get(catalog, 0U)->is_signed);
@@ -470,6 +469,80 @@ static void c_test_directory(const NexusPath *root, NexusDataArena *arena) {
   C_TEST_REQUIRE(concordia_catalog_directory_add(catalog, &path, &trust)->code != GLOBAL_NEXUS_ERROR_SUCCESS);
 }
 
+/*
+Summary: a package whose tree goes deeper than a path holds is refused, and the
+  others are added. Only a rename can make such a tree.
+*/
+static void c_test_deep(const NexusPath *root, NexusDataArena *arena) {
+  static const ConcordiaTrust trust = {NULL, 0U, TRUE};
+  ConcordiaCatalog           *catalog;
+  ConcordiaIssues             issues;
+  NexusPath                   packages;
+  NexusPath                   deep;
+  NexusPath                   half;
+  NexusPath                   moved;
+  NexusPath                   grafted;
+  char                        name[251];
+  uint32                      i;
+
+  for (i = 0U; i < 250U; i++) {
+    name[i] = 'n';
+  }
+
+  name[250] = '\0';
+  packages  = c_test_path(root, "deep-packages");
+  deep      = c_test_package_create(&packages, "a_deep", "deep", "1.0.0");
+  (void)c_test_package_create(&packages, "b_good", "good", "1.0.0");
+  grafted = deep;
+
+  for (i = 0U; i < 14U; i++) {
+    nexus_filesystem_path_join(&grafted, name);
+  }
+
+  c_test_succeed(nexus_filesystem_directory_create_parents(&grafted));
+  nexus_filesystem_path_join(&grafted, "half");
+
+  moved = c_test_path(root, "half");
+  half  = moved;
+
+  for (i = 0U; i < 5U; i++) {
+    nexus_filesystem_path_join(&half, name);
+  }
+
+  c_test_succeed(nexus_filesystem_directory_create_parents(&half));
+  c_test_succeed(nexus_filesystem_path_rename(&moved, &grafted));
+
+  c_test_refused(arena, &deep, &trust, CIK_REJECTED_MANIFEST, "a path in it is too long", __LINE__);
+  catalog = concordia_catalog_create(arena);
+  c_test_succeed(concordia_catalog_directory_add(catalog, &packages, &trust));
+  issues = concordia_catalog_issues_get(catalog);
+  C_TEST_REQUIRE(issues.count == 1U && concordia_catalog_package_count(catalog) == 1U);
+  C_TEST_REQUIRE(concordia_package_seal(NULL, &deep, (const byte *)name)->code == GLOBAL_NEXUS_FILESYSTEM_ERROR_PATH_TOO_LONG);
+
+  c_test_succeed(nexus_filesystem_path_rename(&grafted, &moved));
+}
+
+/* Summary: a seal whose signature cannot be written leaves the manifest as it was. */
+static void c_test_seal_interrupted(const NexusPath *root) {
+  static const byte seed[NEXUS_SIGNATURE_ED25519_PRIVATE_KEY_SIZE] = {1U};
+  NexusPath         directory;
+  NexusPath         manifest;
+  NexusPath         signature;
+  char             *before = NULL;
+  char             *after  = NULL;
+
+  directory = c_test_package_create(root, "interrupted", "base", "1.0.0");
+  manifest  = c_test_path(&directory, "concordia.json");
+  signature = c_test_path(&directory, "concordia.sig");
+  c_test_succeed(nexus_filesystem_directory_create(&signature));
+  c_test_succeed(nexus_filesystem_text_read_allocated(&manifest, &before, NULL));
+  C_TEST_REQUIRE(concordia_package_seal(NULL, &directory, seed)->code != GLOBAL_NEXUS_ERROR_SUCCESS);
+  c_test_succeed(nexus_filesystem_text_read_allocated(&manifest, &after, NULL));
+  C_TEST_REQUIRE(nexus_strings_string_equals(before, after));
+  nexus_memory_deallocate(before);
+  nexus_memory_deallocate(after);
+}
+
 int main(void) {
   NexusDataArena arena;
   NexusPath      root;
@@ -485,6 +558,8 @@ int main(void) {
   c_test_trust(&root, &arena);
   c_test_seal(&root, &arena);
   c_test_directory(&root, &arena);
+  c_test_deep(&root, &arena);
+  c_test_seal_interrupted(&root);
 
   c_test_succeed(nexus_filesystem_directory_delete(&root, TRUE));
   nexus_data_arena_release(&arena);

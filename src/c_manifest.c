@@ -3,16 +3,14 @@
 
 #include "./c_internal.h"
 
-#define C_FAULT_FORMAT      "the format number \"concordia\" is not 1"
-#define C_FAULT_LEAVES      "\" leaves the package directory"
-#define C_FAULT_NO_DIGEST   "\" has no SHA-256 digest"
-#define C_FAULT_WRONG_FORM  "\" has the wrong form"
-#define C_FAULT_PATH_BEFORE "the path \""
-#define C_FAULT_UNKNOWN     "unknown member \""
-#define C_FAULT_ABSENT      "there is no \""
-#define C_FAULT_NOT_OBJECT  "concordia.json is not an object"
-#define C_FAULT_NOT_AMONG   "\" is not among \"files\""
-#define C_QUOTE             "\""
+#define C_FAULT_NOT_AMONG  "\"%s\" is not among \"files\""
+#define C_FAULT_ABSENT     "there is no \"%s\""
+#define C_FAULT_UNKNOWN    "unknown member \"%s\""
+#define C_FAULT_WRONG_FORM "\"%s\" has the wrong form"
+#define C_FAULT_NO_DIGEST  "\"%s\" has no SHA-256 digest"
+#define C_FAULT_LEAVES     "the path \"%s\" leaves the package directory"
+#define C_FAULT_FORMAT     "the format number \"concordia\" is not 1"
+#define C_FAULT_NOT_OBJECT "concordia.json is not an object"
 
 #define C_IDENTIFIER_LENGTH_MAX PROTEUS_PLUGIN_IDENTIFIER_LENGTH_MAX
 #define C_SEVERITY_WARNS        "warns"
@@ -145,16 +143,18 @@ static const char *c_manifest_value_check(NexusDataArena *arena, const NexusJson
   case CMK_TABLE:
     is_valid = value->kind == NJK_OBJECT;
     break;
+  case CMK_ANY:
+    return NULL;
   case CMK_HASHES:
     is_valid = value->kind == NJK_OBJECT;
 
     for (i = 0U; is_valid && i < value->count; i++) {
       if (!c_manifest_path_is_inside(value->keys[i])) {
-        return c_text_join(arena, C_FAULT_PATH_BEFORE, value->keys[i], C_FAULT_LEAVES);
+        return nexus_data_arena_string_format(arena, C_FAULT_LEAVES, value->keys[i]);
       }
 
       if (value->items[i]->kind != NJK_STRING || !nexus_hash_digest_parse(value->items[i]->text, digest, NEXUS_SIZEOF(digest))) {
-        return c_text_join(arena, C_QUOTE, value->keys[i], C_FAULT_NO_DIGEST);
+        return nexus_data_arena_string_format(arena, C_FAULT_NO_DIGEST, value->keys[i]);
       }
     }
 
@@ -163,7 +163,7 @@ static const char *c_manifest_value_check(NexusDataArena *arena, const NexusJson
     NEXUS_PROGRAM_PANIC("unknown CMemberKind %u", (uint32)member->kind);
   }
 
-  return is_valid ? NULL : c_text_join(arena, C_QUOTE, member->name, C_FAULT_WRONG_FORM);
+  return is_valid ? NULL : nexus_data_arena_string_format(arena, C_FAULT_WRONG_FORM, member->name);
 }
 
 const char *c_manifest_form_check(NexusDataArena *arena, const NexusJson *object, const CMember *members) {
@@ -180,7 +180,7 @@ const char *c_manifest_form_check(NexusDataArena *arena, const NexusJson *object
     }
 
     if (member->name == NULL) {
-      return c_text_join(arena, C_FAULT_UNKNOWN, object->keys[i], C_QUOTE);
+      return nexus_data_arena_string_format(arena, C_FAULT_UNKNOWN, object->keys[i]);
     }
   }
 
@@ -189,7 +189,7 @@ const char *c_manifest_form_check(NexusDataArena *arena, const NexusJson *object
 
     if (value == NULL) {
       if (member->is_required) {
-        return c_text_join(arena, C_FAULT_ABSENT, member->name, C_QUOTE);
+        return nexus_data_arena_string_format(arena, C_FAULT_ABSENT, member->name);
       }
 
       continue;
@@ -233,9 +233,26 @@ const char *c_manifest_references_check(NexusDataArena *arena, const NexusJson *
     }
 
     if (file == file_count) {
-      return c_text_join(arena, C_QUOTE, named, C_FAULT_NOT_AMONG);
+      return nexus_data_arena_string_format(arena, C_FAULT_NOT_AMONG, named);
     }
   }
 
   return NULL;
+}
+
+const NexusJson *c_manifest_provision_find(const ConcordiaPackage *package, const char *name) {
+  const NexusJson *entries = nexus_json_member_get(package->manifest, C_MEMBER_PROVIDES);
+  uint32           i;
+
+  for (i = 0U; entries != NULL && i < entries->count; i++) {
+    if (nexus_strings_string_equals(nexus_json_member_text_get(entries->items[i], C_MEMBER_NAME), name)) {
+      return entries->items[i];
+    }
+  }
+
+  return NULL;
+}
+
+boolean c_manifest_provision_is_exclusive(const NexusJson *provision) {
+  return nexus_json_member_boolean_get(provision, C_MEMBER_EXCLUSIVE, FALSE);
 }

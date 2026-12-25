@@ -400,7 +400,26 @@ static void c_test_forced_provider(const NexusPath *root, NexusDataArena *arena)
                          "\nPackage b was left out because p was left out.");
 }
 
-/* Summary: of an enabled package and an enabled provider of its identifier, the one enabled later is left out. */
+/* Summary: a package meets its own requirement of a name it provides, and still follows the other providers. */
+static void c_test_own_provision(const NexusPath *root, NexusDataArena *arena) {
+  static const CTestPackage       alone[]  = {{"a", "1.0.0", "\"requires\":[{\"id\":\"ui\"}],\"provides\":[{\"name\":\"ui\"}]"}};
+  static const CTestPackage       beside[] = {{"a", "1.0.0", "\"requires\":[{\"id\":\"ui\"}],\"provides\":[{\"name\":\"ui\"}]"},
+                                              {"z", "1.0.0", "\"provides\":[{\"name\":\"ui\"}]"}};
+  static const CTestPackage       broken[] = {{"a", "1.0.0", "\"requires\":[{\"id\":\"ui\"}],\"provides\":[{\"name\":\"ui\"}]"},
+                                              {"z", "1.0.0", "\"requires\":[{\"id\":\"gone\"}],\"provides\":[{\"name\":\"ui\"}]"}};
+  static const ConcordiaReference only_a[] = {{"a", NULL}};
+  static const ConcordiaReference both[]   = {{"a", NULL}, {"z", NULL}};
+
+  C_TEST_PLAN("own_provision", alone, only_a, "a@1.0.0");
+  C_TEST_PLAN("own_provision_beside", beside, both, "z@1.0.0 a@1.0.0");
+  C_TEST_PLAN("own_provision_broken", broken, both, "a@1.0.0\nPackage z requires gone, which is missing.");
+}
+
+/*
+Summary: of an enabled package and an enabled provider of its identifier, the one
+  enabled later is left out. A package that is installed and not enabled leaves
+  nothing out: the provider of its identifier gets a warning.
+*/
 static void c_test_name_taken(const NexusPath *root, NexusDataArena *arena) {
   static const CTestPackage taken[] = {
       {"a", "1.0.0", "\"requires\":[{\"id\":\"ui\"}]"}, {"p", "1.0.0", "\"provides\":[{\"name\":\"ui\"}]"}, {"ui", "1.0.0", ""}};
@@ -415,7 +434,8 @@ static void c_test_name_taken(const NexusPath *root, NexusDataArena *arena) {
               "p@1.0.0"
               "\nPackage ui is incompatible with p: ui is both a package and a provided name."
               "\nPackage a was left out because ui was left out.");
-  C_TEST_PLAN("package_disabled", taken, disabled, "p@1.0.0 a@1.0.0");
+  /* The name may not be a package's, whether that one is enabled or only installed. */
+  C_TEST_PLAN("package_disabled", taken, disabled, "p@1.0.0 a@1.0.0\nPackage p is incompatible with ui: ui is both a package and a provided name.");
   C_TEST_PLAN("own_name", itself, only_a, "\nPackage a is incompatible with a: a is both a package and a provided name.");
 }
 
@@ -1116,6 +1136,7 @@ int main(void) {
   c_test_preferences(&root, &arena);
   c_test_cycles(&root, &arena);
   c_test_provided(&root, &arena);
+  c_test_own_provision(&root, &arena);
   c_test_incompatible(&root, &arena);
   c_test_resolved(&root, &arena);
   c_test_exclusive(&root, &arena);

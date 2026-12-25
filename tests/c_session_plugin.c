@@ -87,7 +87,16 @@ static boolean c_plugin_hook_late(void *context) {
   return ConcordiaHooks_hook_add(&ConcordiaHooks_import, C_TEST_POINT, (ConcordiaFunction *)c_plugin_original, &next);
 }
 
-PROTEUS_EXPORT_DEFINE(CTestChain) = {NULL, c_plugin_damage, c_plugin_hook_late};
+static void c_plugin_declare_late(void *context) {
+  (void)context;
+  ConcordiaHooks_point_declare(&ConcordiaHooks_import, C_TEST_LATE_POINT, (ConcordiaFunction *)c_plugin_original);
+}
+
+PROTEUS_EXPORT_DEFINE(CTestChain) = {NULL, c_plugin_damage, c_plugin_hook_late, c_plugin_declare_late};
+#endif
+
+#ifdef C_PLUGIN_PROXIES
+PROTEUS_IMPORT_DEFINE(CTestChain);
 #endif
 
 #ifdef C_PLUGIN_HOOKS
@@ -125,6 +134,12 @@ static NexusError *c_plugin_load(const ProteusState *state, void **out_user_data
   c_plugin_note(ConcordiaHooks_hook_add(&ConcordiaHooks_import, C_TEST_POINT, (ConcordiaFunction *)c_plugin_hook, &c_plugin_next) ? "yes " : "no ");
 #endif
 
+#ifdef C_PLUGIN_PROXIES
+  /* The owner's functions register for it, while this plugin is the one that starts. */
+  c_plugin_note(CTestChain_hook_late(&CTestChain_import) ? "yes " : "no ");
+  CTestChain_declare_late(&CTestChain_import);
+#endif
+
 #ifdef C_PLUGIN_CRASHES
   NEXUS_PROGRAM_PANIC("this plugin dies while it starts");
 #endif
@@ -137,7 +152,19 @@ static NexusError *c_plugin_load(const ProteusState *state, void **out_user_data
 }
 
 static NexusError *c_plugin_unload(void *user_data) {
+#ifdef C_PLUGIN_STICKS
+  static boolean has_refused = FALSE;
+#endif
+
   (void)user_data;
+
+#ifdef C_PLUGIN_STICKS
+  if (!has_refused) {
+    has_refused = TRUE;
+
+    return PROTEUS_PLUGIN_FAILURE("cannot stop yet");
+  }
+#endif
 
 #ifdef C_PLUGIN_OWNS
   /* The plugins that hooked have been unloaded, so the chain is the original again. */
@@ -157,6 +184,8 @@ static const ProteusPluginLifecycle c_plugin_lifecycle = {c_plugin_load, c_plugi
 #  define C_PLUGIN_REQUIRES(R) R(CTestJournal, PROTEUS_REQUIRED, C_PLUGIN_COMPATIBLE) R(ConcordiaHooks, PROTEUS_REQUIRED, C_PLUGIN_COMPATIBLE)
 #elif defined(C_PLUGIN_READS)
 #  define C_PLUGIN_REQUIRES(R) R(CTestJournal, PROTEUS_REQUIRED, C_PLUGIN_COMPATIBLE) R(ConcordiaValues, PROTEUS_REQUIRED, C_PLUGIN_COMPATIBLE)
+#elif defined(C_PLUGIN_PROXIES)
+#  define C_PLUGIN_REQUIRES(R) R(CTestJournal, PROTEUS_REQUIRED, C_PLUGIN_COMPATIBLE) R(CTestChain, PROTEUS_REQUIRED, C_PLUGIN_COMPATIBLE)
 #elif defined(C_PLUGIN_ASKS)
 #  define C_PLUGIN_REQUIRES(R) R(CTestJournal, PROTEUS_REQUIRED, C_PLUGIN_COMPATIBLE) R(CTestGreeting, PROTEUS_REQUIRED, C_PLUGIN_COMPATIBLE)
 #else

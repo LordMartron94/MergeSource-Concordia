@@ -6,37 +6,8 @@
 
 #define C_FAULT_NOT_SIGNED     "it is not signed"
 #define C_FAULT_SIGNATURE_SIZE "concordia.sig is not a 64-byte signature"
-#define C_FAULT_SIGNER_OUTSIDE "its signer is not trusted for \""
+#define C_FAULT_SIGNER_OUTSIDE "its signer is not trusted for \"%s\""
 #define C_FAULT_NO_KEY         "no trusted key verifies its signature"
-#define C_QUOTE                "\""
-
-#define C_NAMESPACE_SUFFIX ".*"
-
-/*
-Summary: TRUE when a signer's identifiers cover identifier, as Proteus matches a
-  trusted signer's: exactly, or as a namespace ending in ".*" that needs at
-  least one more character after its dot.
-*/
-static boolean c_trust_identifiers_cover(const char *identifiers, const char *identifier) {
-  uint_large length = nexus_strings_string_length_get(identifiers);
-  uint_large i;
-
-  if (nexus_strings_string_equals(identifiers, identifier)) {
-    return TRUE;
-  }
-
-  if (!nexus_strings_string_ends_with(identifiers, C_NAMESPACE_SUFFIX)) {
-    return FALSE;
-  }
-
-  for (i = 0U; i + 1U < length; i++) {
-    if (identifier[i] != identifiers[i]) {
-      return FALSE;
-    }
-  }
-
-  return identifier[length - 1U] != '\0';
-}
 
 NexusError *c_trust_signature_check(NexusDataArena *arena, const ConcordiaTrust *trust, const char *identifier, const byte *manifest,
                                     uint_large manifest_size, const byte *signature, uint_large signature_size, const char **out_fault) {
@@ -68,14 +39,14 @@ NexusError *c_trust_signature_check(NexusDataArena *arena, const ConcordiaTrust 
       return error;
     }
 
-    if (is_valid && c_trust_identifiers_cover(trust->signers[i].identifiers, identifier)) {
+    if (is_valid && proteus_plugin_loader_trusted_signer_identifier_covers(trust->signers[i].identifiers, identifier)) {
       return NEXUS_PROGRAM_ERROR_SUCCESS();
     }
 
     is_known = is_known || is_valid;
   }
 
-  *out_fault = is_known ? c_text_join(arena, C_FAULT_SIGNER_OUTSIDE, identifier, C_QUOTE) : C_FAULT_NO_KEY;
+  *out_fault = is_known ? nexus_data_arena_string_format(arena, C_FAULT_SIGNER_OUTSIDE, identifier) : C_FAULT_NO_KEY;
 
   return NEXUS_PROGRAM_ERROR_SUCCESS();
 }

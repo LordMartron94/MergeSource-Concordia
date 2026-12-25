@@ -214,6 +214,8 @@ typedef struct CTestRun {
 
   const NexusPath *journal_path;  /* when set, read at each report */
   char             starting[256]; /* what the journal then named */
+
+  const NexusPath *journal_to_block; /* when set, made a directory at the next report */
 } CTestRun;
 
 static void c_test_run_note(void *context, const char *event) {
@@ -223,6 +225,12 @@ static void c_test_run_note(void *context, const char *event) {
   NEXUS_PROGRAM_PRECONDITION_ALWAYS(run->length + size < NEXUS_SIZEOF(run->written), "the journal is full");
   nexus_memory_bytes_copy(event, run->written + run->length, size);
   run->length += size;
+
+  if (run->journal_to_block != NULL) {
+    c_test_succeed(nexus_filesystem_file_delete(run->journal_to_block));
+    c_test_succeed(nexus_filesystem_directory_create(run->journal_to_block));
+    run->journal_to_block = NULL;
+  }
 
   if (run->journal_path != NULL) {
     const char *identifier = NULL;
@@ -844,11 +852,14 @@ typedef struct CTestUnlisted {
   int         line;
 } CTestUnlisted;
 
-/* Summary: a point is declared and a hook added only as their manifests list them. */
+/*
+Summary: a hook is added only as its manifest lists it, and only by a package
+  that requires or uses the point's owner.
+*/
 static void c_test_hook_unlisted(const CTestHost *host, const NexusPath *root) {
   static const CTestUnlisted cases[] = {
       {"hook-unlisted", C_TEST_DECLARES, C_TEST_REQUIRES("owner"), "its manifest lists no hook on this point", 1, __LINE__},
-      {"point-unlisted", "", C_TEST_HOOKS_OF("owner"), "no such point is declared", -1, __LINE__}};
+      {"hook-stranger", C_TEST_DECLARES, C_TEST_HOOKS ",\"after\":[\"owner\"]", "neither requires nor uses", 1, __LINE__}};
 
   ConcordiaSession *session;
   ConcordiaIssues   issues;
@@ -879,23 +890,136 @@ static void c_test_hook_unlisted(const CTestHost *host, const NexusPath *root) {
   }
 }
 
+/* Summary: requires a warning of kind about package, on point, whose sentence holds fault. */
+static void c_test_warning_expect(NexusDataArena *arena, ConcordiaIssues issues, uint32 index, ConcordiaIssueKind kind, const char *package,
+                                  const char *fault, int line) {
+  const ConcordiaIssue *issue;
+
+  if (index >= issues.count) {
+    c_test_failure_report(__FILE__, line, package);
+
+    return;
+  }
+
+  issue = &issues.items[index];
+
+  if (issue->kind != kind || !issue->is_warning || !nexus_strings_string_equals(issue->package, package) ||
+      nexus_strings_string_find(concordia_issue_format(arena, issue), fault) == NULL) {
+    c_test_failure_report(__FILE__, line, concordia_issue_format(arena, issue));
+  }
+}
+
 /*
-Summary: a point keeps the function of the package that declared it first, and a
-  hook added once every plugin has started is refused.
+Summary: a point keeps the function of the package that declared it first, which
+  the second is told, and it gets no chain. A hook added once every plugin has
+  started is refused.
 */
 static void c_test_hook_taken(const CTestHost *host, const NexusPath *root) {
   NexusPath         directory = c_test_path(root, "hook-taken");
   ConcordiaSession *session;
+  ConcordiaIssues   issues;
   CTestRun          run;
 
   c_test_run_create(host, &run, NULL);
   c_test_run_package(host, &run, &directory, "owner", C_TEST_PLUGIN_OWNER, C_TEST_DECLARES);
   c_test_run_package(host, &run, &directory, "rival", C_TEST_PLUGIN_RIVAL, C_TEST_REQUIRES("owner") C_TEST_DECLARES);
   session = c_test_run_start(&run, NULL);
-  C_TEST_REQUIRE(c_test_run_damage(&run, session, "rival") == 1);
+  issues  = concordia_session_issues_get(session);
+  C_TEST_REQUIRE(issues.count == 1U);
+  c_test_warning_expect(&run.arena, issues, 0U, CIK_HOOK_POINT_REFUSED, "rival",
+                        "Package rival has a hook point that was refused, " C_TEST_POINT ": another package declared it first.", __LINE__);
+  C_TEST_REQUIRE(c_test_run_damage(&run, session, "rival") == -1);
   C_TEST_REQUIRE(!CTestChain_hook_late(&run.chain));
   C_TEST_REQUIRE(c_test_run_damage(&run, session, "owner") == 1);
   c_test_succeed(concordia_session_stop(session));
+  c_test_run_destroy(&run);
+}
+
+/* Summary: a point that its owner's manifest does not list is refused, and so is a hook on it. */
+static void c_test_point_unlisted(const CTestHost *host, const NexusPath *root) {
+  NexusPath         directory = c_test_path(root, "point-unlisted");
+  ConcordiaSession *session;
+  ConcordiaIssues   issues;
+  CTestRun          run;
+
+  c_test_run_create(host, &run, NULL);
+  c_test_run_package(host, &run, &directory, "owner", C_TEST_PLUGIN_OWNER, "");
+  c_test_run_package(host, &run, &directory, "first", C_TEST_PLUGIN_FIRST, C_TEST_HOOKS_OF("owner"));
+  session = c_test_run_start(&run, NULL);
+  c_test_run_written_expect(&run, "owner+ unready first+ no ", __LINE__);
+  issues = concordia_session_issues_get(session);
+  C_TEST_REQUIRE(issues.count == 2U);
+  c_test_warning_expect(&run.arena, issues, 0U, CIK_HOOK_POINT_REFUSED, "owner", "its manifest does not declare it", __LINE__);
+  c_test_warning_expect(&run.arena, issues, 1U, CIK_HOOK_REFUSED, "first", "no such point is declared", __LINE__);
+  C_TEST_REQUIRE(c_test_run_damage(&run, session, "owner") == -1);
+  c_test_succeed(concordia_session_stop(session));
+  c_test_run_destroy(&run);
+}
+
+/*
+Summary: what a plugin's table registers is that plugin's: a call into it while
+  another plugin starts is credited to neither, and refused.
+*/
+static void c_test_hook_proxied(const CTestHost *host, const NexusPath *root) {
+  NexusPath         directory = c_test_path(root, "hook-proxied");
+  ConcordiaSession *session;
+  ConcordiaIssues   issues;
+  CTestRun          run;
+
+  c_test_run_create(host, &run, NULL);
+  c_test_run_package(host, &run, &directory, "owner", C_TEST_PLUGIN_OWNER, C_TEST_DECLARES);
+  c_test_run_package(host, &run, &directory, "proxy", C_TEST_PLUGIN_PROXY, C_TEST_HOOKS_OF("owner") ",\"declares\":[\"" C_TEST_LATE_POINT "\"]");
+  session = c_test_run_start(&run, NULL);
+  c_test_run_written_expect(&run, "owner+ unready proxy+ no ", __LINE__);
+  issues = concordia_session_issues_get(session);
+  C_TEST_REQUIRE(issues.count == 2U);
+  c_test_warning_expect(&run.arena, issues, 0U, CIK_HOOK_REFUSED, "owner", "outside its own load", __LINE__);
+  c_test_warning_expect(&run.arena, issues, 1U, CIK_HOOK_POINT_REFUSED, "owner", "outside its own load", __LINE__);
+  C_TEST_REQUIRE(c_test_run_damage(&run, session, "owner") == 1);
+  c_test_succeed(concordia_session_stop(session));
+  c_test_run_destroy(&run);
+}
+
+/* Summary: a package that requires a name it alone provides loads in a session too. */
+static void c_test_session_own_provision(const CTestHost *host, const NexusPath *root) {
+  NexusPath         directory = c_test_path(root, "own-provision");
+  ConcordiaSession *session;
+  CTestRun          run;
+
+  c_test_run_create(host, &run, NULL);
+  c_test_run_package(host, &run, &directory, "base", C_TEST_PLUGIN_BASE, ",\"requires\":[{\"id\":\"ui\"}],\"provides\":[{\"name\":\"ui\"}]");
+  session = c_test_run_start(&run, NULL);
+  C_TEST_REQUIRE(concordia_session_issues_get(session).count == 0U);
+  C_TEST_REQUIRE(concordia_session_plugin_get(session, "base") != NULL);
+  c_test_succeed(concordia_session_stop(session));
+  c_test_run_destroy(&run);
+}
+
+/*
+Summary: a start that fails and then cannot unload a plugin says both, and leaves
+  the session to stop again.
+*/
+static void c_test_start_stuck(const CTestHost *host, const NexusPath *root) {
+  NexusPath            directory = c_test_path(root, "stuck");
+  NexusPath            journal   = c_test_path(root, "stuck-journal");
+  const ConcordiaPlan *plan;
+  ConcordiaSession    *session = NULL;
+  NexusError          *error;
+  CTestRun             run;
+
+  c_test_run_create(host, &run, NULL);
+  c_test_run_package(host, &run, &directory, "stuck", C_TEST_PLUGIN_STUCK, "");
+  plan                 = concordia_plan_compute(&run.arena, run.catalog, &run.profile);
+  run.journal_to_block = &journal;
+  error                = concordia_session_start(run.catalog, plan, run.loader, &journal, &session);
+  C_TEST_REQUIRE(error->code == GLOBAL_PROTEUS_LIBRARY_UNLOAD_FAILURE);
+  C_TEST_REQUIRE(error->contained_error != NULL && error->contained_error->code != GLOBAL_PROTEUS_LIBRARY_UNLOAD_FAILURE);
+  C_TEST_REQUIRE(session != NULL);
+
+  if (session != NULL) {
+    c_test_succeed(concordia_session_stop(session));
+  }
+
   c_test_run_destroy(&run);
 }
 
@@ -1073,6 +1197,10 @@ int main(int argc, char **argv) {
   c_test_hook_undeclared(&host, &root);
   c_test_hook_unlisted(&host, &root);
   c_test_hook_taken(&host, &root);
+  c_test_point_unlisted(&host, &root);
+  c_test_hook_proxied(&host, &root);
+  c_test_session_own_provision(&host, &root);
+  c_test_start_stuck(&host, &root);
   c_test_hook_replacement(&host, &root);
   c_test_hook_failure(&host, &root);
   c_test_hook_stop(&host, &root);

@@ -16,11 +16,12 @@ const CHookPoint *c_hooks_point_find(const CHooks *hooks, const char *name) {
 }
 
 void c_hooks_point_add(NexusDataArena *arena, CHooks *hooks, const CHookPoint *point) {
-  c_list_append(arena, (void **)&hooks->points, &hooks->point_count, &hooks->point_capacity, point, NEXUS_SIZEOF(*point));
+  hooks->points =
+      (CHookPoint *)nexus_data_arena_array_append(arena, hooks->points, &hooks->point_count, &hooks->point_capacity, point, NEXUS_SIZEOF(*point));
 }
 
 void c_hooks_add(NexusDataArena *arena, CHooks *hooks, const CHook *hook) {
-  c_list_append(arena, (void **)&hooks->items, &hooks->count, &hooks->capacity, hook, NEXUS_SIZEOF(*hook));
+  hooks->items = (CHook *)nexus_data_arena_array_append(arena, hooks->items, &hooks->count, &hooks->capacity, hook, NEXUS_SIZEOF(*hook));
 }
 
 void c_hooks_link(const CHooks *hooks) {

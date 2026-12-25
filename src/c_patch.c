@@ -3,20 +3,14 @@
 #include "../concordia.h"
 #include "./c_internal.h"
 
+#define C_FAULT_NAME       "it needs a name as \"%s\""
+#define C_FAULT_UNWANTED   "it takes no \"%s\""
+#define C_FAULT_ABSENT     "it needs a \"%s\""
 #define C_FAULT_NOT_OBJECT "it is not an object"
-#define C_FAULT_UNKNOWN    "unknown member \""
 #define C_FAULT_OPERATION  "\"op\" is not an operation"
-#define C_FAULT_ABSENT     "it needs a \""
-#define C_FAULT_UNWANTED   "it takes no \""
-#define C_FAULT_NAME       "it needs a name as \""
 #define C_FAULT_NOT_RECORD "the \"value\" of a record is not an object"
-#define C_FAULT_QUOTE      "\""
 #define C_FAULT_NOT_NUMBER "the \"value\" is not a number"
-#define C_APPEND_REFUSAL   "'%s': %s"
 #define C_FAULT_NOT_ARRAY  "not an array of operations"
-
-/* What a patch file is written as before it takes the file's place. */
-#define C_PATCH_PART_SUFFIX ".part"
 
 /* The members of one operation. */
 #define C_MEMBER_OPERATION "op"
@@ -42,18 +36,18 @@ static const char *c_patch_presence_check(NexusDataArena *arena, const NexusJson
     return NULL;
   }
 
-  return c_text_join(arena, is_taken ? C_FAULT_ABSENT : C_FAULT_UNWANTED, member, C_FAULT_QUOTE);
+  return nexus_data_arena_string_format(arena, is_taken ? C_FAULT_ABSENT : C_FAULT_UNWANTED, member);
 }
 
 const char *c_patch_operation_read(NexusDataArena *arena, const NexusJson *entry, CPatchOperation *out_operation) {
-  static const char *const members[] = {C_MEMBER_OPERATION, C_MEMBER_TYPE, C_MEMBER_RECORD, C_MEMBER_FIELD, C_MEMBER_VALUE};
+  static const CMember members[] = {{C_MEMBER_OPERATION, CMK_ANY, FALSE, NULL}, {C_MEMBER_TYPE, CMK_ANY, FALSE, NULL},
+                                    {C_MEMBER_RECORD, CMK_ANY, FALSE, NULL},    {C_MEMBER_FIELD, CMK_ANY, FALSE, NULL},
+                                    {C_MEMBER_VALUE, CMK_ANY, FALSE, NULL},     {NULL, CMK_ANY, FALSE, NULL}};
 
   const CPatchForm *form;
   const char       *name;
   const char       *fault;
-  uint32            member;
   uint32            operation;
-  uint32            i;
 
   nexus_memory_bytes_clear(out_operation, NEXUS_SIZEOF(*out_operation));
 
@@ -61,16 +55,11 @@ const char *c_patch_operation_read(NexusDataArena *arena, const NexusJson *entry
     return C_FAULT_NOT_OBJECT;
   }
 
-  for (i = 0U; i < entry->count; i++) {
-    for (member = 0U; member < NEXUS_SIZEOF(members) / NEXUS_SIZEOF(members[0]); member++) {
-      if (nexus_strings_string_equals(entry->keys[i], members[member])) {
-        break;
-      }
-    }
+  /* Only the names are a form's to check; what each operation takes is below. */
+  fault = c_manifest_form_check(arena, entry, members);
 
-    if (member == NEXUS_SIZEOF(members) / NEXUS_SIZEOF(members[0])) {
-      return c_text_join(arena, C_FAULT_UNKNOWN, entry->keys[i], C_FAULT_QUOTE);
-    }
+  if (fault != NULL) {
+    return fault;
   }
 
   name = nexus_json_member_text_get(entry, C_MEMBER_OPERATION);
@@ -93,11 +82,11 @@ const char *c_patch_operation_read(NexusDataArena *arena, const NexusJson *entry
   out_operation->value     = nexus_json_member_get(entry, C_MEMBER_VALUE);
 
   if (out_operation->type == NULL || out_operation->type[0] == '\0') {
-    return c_text_join(arena, C_FAULT_NAME, C_MEMBER_TYPE, C_FAULT_QUOTE);
+    return nexus_data_arena_string_format(arena, C_FAULT_NAME, C_MEMBER_TYPE);
   }
 
   if (out_operation->record == NULL || out_operation->record[0] == '\0') {
-    return c_text_join(arena, C_FAULT_NAME, C_MEMBER_RECORD, C_FAULT_QUOTE);
+    return nexus_data_arena_string_format(arena, C_FAULT_NAME, C_MEMBER_RECORD);
   }
 
   fault = c_patch_presence_check(arena, nexus_json_member_get(entry, C_MEMBER_FIELD), C_MEMBER_FIELD, form->takes_field);
@@ -111,7 +100,7 @@ const char *c_patch_operation_read(NexusDataArena *arena, const NexusJson *entry
   }
 
   if (form->takes_field && (out_operation->field == NULL || out_operation->field[0] == '\0')) {
-    return c_text_join(arena, C_FAULT_NAME, C_MEMBER_FIELD, C_FAULT_QUOTE);
+    return nexus_data_arena_string_format(arena, C_FAULT_NAME, C_MEMBER_FIELD);
   }
 
   if (out_operation->operation == COP_ADD_RECORD && out_operation->value->kind != NJK_OBJECT) {
@@ -188,7 +177,7 @@ static NexusError *c_patch_file_build(NexusDataArena *arena, const NexusPath *pa
   }
 
   if (entries->kind != NJK_ARRAY) {
-    return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_NEXUS_JSON_ERROR_REFUSED, C_APPEND_REFUSAL, patch_file->buffer, C_FAULT_NOT_ARRAY);
+    return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_NEXUS_JSON_ERROR_REFUSED, C_REFUSAL, patch_file->buffer, C_FAULT_NOT_ARRAY);
   }
 
   error = c_patch_entries_write(entries, operation, builder);
@@ -205,7 +194,7 @@ static NexusError *c_patch_file_build(NexusDataArena *arena, const NexusPath *pa
   fault = c_patch_operation_read(arena, written->items[entries->count], &checked);
 
   if (fault != NULL) {
-    return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_NEXUS_JSON_ERROR_REFUSED, C_APPEND_REFUSAL, patch_file->buffer, fault);
+    return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_NEXUS_JSON_ERROR_REFUSED, C_REFUSAL, patch_file->buffer, fault);
   }
 
   return NEXUS_PROGRAM_ERROR_SUCCESS();
@@ -216,7 +205,6 @@ NexusError *concordia_patch_append(const NexusPath *patch_file, ConcordiaOperati
   NexusDataArena     arena;
   NexusStringBuilder builder;
   CPatchOperation    appended;
-  NexusPath          part;
   NexusError        *error;
 
   NEXUS_PROGRAM_PRECONDITION(patch_file != NULL && type != NULL && record != NULL, "concordia_patch_append: NULL argument");
@@ -235,14 +223,10 @@ NexusError *concordia_patch_append(const NexusPath *patch_file, ConcordiaOperati
   builder = nexus_strings_string_builder_create_growable(0U);
   error   = c_patch_file_build(&arena, patch_file, &appended, &builder);
 
-  /* A run that dies while writing leaves the file as it was. */
+  /* The write replaces the file whole, so a run that dies meanwhile leaves it as it was. */
   if (error->code == GLOBAL_NEXUS_ERROR_SUCCESS) {
-    part  = nexus_filesystem_path_create(c_text_join(&arena, patch_file->buffer, C_PATCH_PART_SUFFIX, ""));
-    error = nexus_filesystem_text_write(&part, nexus_strings_string_builder_string_get(&builder), nexus_strings_string_builder_length_get(&builder));
-
-    if (error->code == GLOBAL_NEXUS_ERROR_SUCCESS) {
-      error = nexus_filesystem_path_rename(&part, patch_file);
-    }
+    error =
+        nexus_filesystem_text_write(patch_file, nexus_strings_string_builder_string_get(&builder), nexus_strings_string_builder_length_get(&builder));
   }
 
   nexus_strings_string_builder_destroy(&builder);

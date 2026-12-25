@@ -3,12 +3,9 @@
 #include "../concordia.h"
 #include "./c_internal.h"
 
-#define C_CATALOG_VERSION "version "
-#define C_CATALOG_IN      " in "
-#define C_CATALOG_IGNORED " is ignored and the copy in "
-#define C_CATALOG_KEPT    " is kept"
-#define C_CATALOG_MEMORY  "memory"
-#define C_CATALOG_UNKNOWN "the catalog has no package '%s' to reload"
+#define C_CATALOG_DUPLICATE "version %s in %s is ignored and the copy in %s is kept"
+#define C_CATALOG_MEMORY    "memory"
+#define C_CATALOG_UNKNOWN   "the catalog has no package '%s' to reload"
 
 /* One added package as it was last read, which a reload reads again. */
 typedef struct CSource {
@@ -36,23 +33,17 @@ struct ConcordiaCatalog {
 };
 
 static void c_catalog_issue_add(ConcordiaCatalog *catalog, ConcordiaIssueKind kind, const char *package, const char *detail) {
-  ConcordiaIssue issue;
+  ConcordiaIssue issue = c_issue_create(kind, package, NULL, detail);
 
-  nexus_memory_bytes_clear(&issue, NEXUS_SIZEOF(issue));
-  issue.kind    = kind;
-  issue.package = package;
-  issue.detail  = detail;
-  c_list_append(catalog->arena, (void **)&catalog->issues, &catalog->issue_count, &catalog->issue_capacity, &issue, NEXUS_SIZEOF(issue));
+  catalog->issues = (ConcordiaIssue *)nexus_data_arena_array_append(catalog->arena, catalog->issues, &catalog->issue_count, &catalog->issue_capacity,
+                                                                    &issue, NEXUS_SIZEOF(issue));
 }
 
 /* Summary: says which copy of a version is ignored and which is kept. */
 static const char *c_catalog_duplicate_describe(NexusDataArena *arena, const ConcordiaPackage *kept, const ConcordiaPackage *ignored) {
-  const char *described;
-
-  described = c_text_join(arena, C_CATALOG_VERSION, nexus_json_member_text_get(ignored->manifest, C_MEMBER_VERSION), C_CATALOG_IN);
-  described = c_text_join(arena, described, ignored->directory != NULL ? ignored->directory : C_CATALOG_MEMORY, C_CATALOG_IGNORED);
-
-  return c_text_join(arena, described, kept->directory != NULL ? kept->directory : C_CATALOG_MEMORY, C_CATALOG_KEPT);
+  return nexus_data_arena_string_format(arena, C_CATALOG_DUPLICATE, nexus_json_member_text_get(ignored->manifest, C_MEMBER_VERSION),
+                                        ignored->directory != NULL ? ignored->directory : C_CATALOG_MEMORY,
+                                        kept->directory != NULL ? kept->directory : C_CATALOG_MEMORY);
 }
 
 /*
@@ -81,13 +72,15 @@ static void c_catalog_admit(ConcordiaCatalog *catalog, const CVerification *veri
     }
   }
 
-  c_list_append(catalog->arena, (void **)&catalog->packages, &catalog->package_count, &catalog->package_capacity,
-                (const void *)&verification->package, NEXUS_SIZEOF(CPackage *));
+  catalog->packages =
+      (CPackage **)nexus_data_arena_array_append(catalog->arena, (void *)catalog->packages, &catalog->package_count, &catalog->package_capacity,
+                                                 (const void *)&verification->package, NEXUS_SIZEOF(CPackage *));
 }
 
 /* Summary: keeps a source and adds what it found. */
 static void c_catalog_source_add(ConcordiaCatalog *catalog, const CSource *source) {
-  c_list_append(catalog->arena, (void **)&catalog->sources, &catalog->source_count, &catalog->source_capacity, source, NEXUS_SIZEOF(*source));
+  catalog->sources = (CSource *)nexus_data_arena_array_append(catalog->arena, catalog->sources, &catalog->source_count, &catalog->source_capacity,
+                                                              source, NEXUS_SIZEOF(*source));
   c_catalog_admit(catalog, &source->found, source->name);
 }
 
@@ -99,7 +92,7 @@ static const ConcordiaTrust *c_catalog_trust_copy(NexusDataArena *arena, const C
 
   for (i = 0U; i < trust->signer_count; i++) {
     signers[i]             = trust->signers[i];
-    signers[i].identifiers = c_text_join(arena, "", trust->signers[i].identifiers, "");
+    signers[i].identifiers = nexus_data_arena_string_copy(arena, trust->signers[i].identifiers);
   }
 
   *copy         = *trust;
@@ -113,8 +106,17 @@ ConcordiaCatalog *concordia_catalog_create(NexusDataArena *arena) {
 
   NEXUS_PROGRAM_PRECONDITION(arena != NULL, "concordia_catalog_create: NULL arena");
 
-  catalog        = (ConcordiaCatalog *)nexus_data_arena_allocate(arena, NEXUS_SIZEOF(*catalog));
-  catalog->arena = arena;
+  catalog                   = (ConcordiaCatalog *)nexus_data_arena_allocate(arena, NEXUS_SIZEOF(*catalog));
+  catalog->arena            = arena;
+  catalog->sources          = NULL;
+  catalog->source_count     = 0U;
+  catalog->source_capacity  = 0U;
+  catalog->packages         = NULL;
+  catalog->package_count    = 0U;
+  catalog->package_capacity = 0U;
+  catalog->issues           = NULL;
+  catalog->issue_count      = 0U;
+  catalog->issue_capacity   = 0U;
 
   return catalog;
 }
@@ -135,9 +137,9 @@ static NexusError *c_catalog_verify_admit(ConcordiaCatalog *catalog, const Nexus
     return error;
   }
 
-  source.directory = c_text_join(catalog->arena, "", resolved.buffer, "");
+  source.directory = nexus_data_arena_string_copy(catalog->arena, resolved.buffer);
   source.trust     = trust;
-  source.name      = source.found.identifier != NULL ? source.found.identifier : c_text_join(catalog->arena, "", directory->buffer, "");
+  source.name      = source.found.identifier != NULL ? source.found.identifier : nexus_data_arena_string_copy(catalog->arena, directory->buffer);
   c_catalog_source_add(catalog, &source);
 
   return NEXUS_PROGRAM_ERROR_SUCCESS();
@@ -145,19 +147,20 @@ static NexusError *c_catalog_verify_admit(ConcordiaCatalog *catalog, const Nexus
 
 /* Summary: verifies each subdirectory, in name order, up to the first error. */
 static NexusError *c_catalog_subdirectories_admit(ConcordiaCatalog *catalog, const NexusPath *directory, const ConcordiaTrust *trust) {
-  NexusDataArena scratch;
-  NexusPath      package_path;
-  CFiles         entries;
-  NexusError    *error;
-  uint32         i;
+  NexusDataArena        scratch;
+  NexusPath             package_path;
+  NexusFilesystemEntry *entries = NULL;
+  NexusError           *error;
+  uint32                count = 0U;
+  uint32                i;
 
   nexus_data_arena_initialize(&scratch);
-  error = c_files_collect(&scratch, directory, FALSE, &entries);
+  error = nexus_filesystem_directory_entries_collect(&scratch, directory, FALSE, &entries, &count);
 
-  for (i = 0U; error->code == GLOBAL_NEXUS_ERROR_SUCCESS && i < entries.count; i++) {
-    if (entries.items[i].type == NPT_DIRECTORY) {
+  for (i = 0U; error->code == GLOBAL_NEXUS_ERROR_SUCCESS && i < count; i++) {
+    if (entries[i].type == NPT_DIRECTORY) {
       package_path = *directory;
-      nexus_filesystem_path_join(&package_path, entries.items[i].path);
+      nexus_filesystem_path_join(&package_path, entries[i].path);
       error = c_catalog_verify_admit(catalog, &package_path, trust);
     }
   }

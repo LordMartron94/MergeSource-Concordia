@@ -297,7 +297,8 @@ typedef enum ConcordiaIssueKind {
   CIK_HOOK_REPLACED_TWICE,
   CIK_REQUIREMENT_LEFT_OUT,
   CIK_LOAD_FAILED,
-  CIK_HOOK_REFUSED /* a warning: the package loaded, without one of its hooks */
+  CIK_HOOK_REFUSED,      /* a warning: the package loaded, without one of its hooks */
+  CIK_HOOK_POINT_REFUSED /* a warning: the package loaded, without one of its hook points */
 } ConcordiaIssueKind;
 
 /*
@@ -787,7 +788,7 @@ Summary: concordia_patch_append appends one operation to a patch file of a local
   package.
 Description:
   The file is rewritten, without the layout it had: first beside itself, under
-  its name with ".part", which then takes its place. It takes effect once the
+  its name with ".tmp", which then takes its place. It takes effect once the
   package is reloaded.
 Params:
   patch_file  an existing patch file; borrowed

@@ -88,7 +88,7 @@ void c_interfaces_write(NexusJsonWriter *writer, PPluginLoader *loader, PPlugin 
 
   nexus_json_writer_object_begin(writer);
 
-  for (direction = 0U; direction < 2U; direction++) {
+  for (direction = 0U; direction < NEXUS_SIZEOF(directions) / NEXUS_SIZEOF(directions[0]); direction++) {
     nexus_json_writer_key(writer, members[direction]);
     nexus_json_writer_array_begin(writer);
 
