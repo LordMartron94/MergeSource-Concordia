@@ -388,7 +388,7 @@ static void c_test_seal(const NexusPath *root, NexusDataArena *arena) {
     directory = c_test_package_create(root, "unsealable", "base", "1.0.0");
     c_test_file_write(&directory, C_TEST_TABLE_FILE, C_TEST_DATA);
     c_test_file_write(&directory, C_TEST_MANIFEST_FILE, refused[i]);
-    C_TEST_REQUIRE(concordia_package_seal(NULL, &directory, c_test_seed)->code == GLOBAL_NEXUS_JSON_ERROR_REFUSED);
+    C_TEST_REQUIRE(concordia_package_seal(NULL, &directory, c_test_seed)->code == GLOBAL_CONCORDIA_LIBRARY_REFUSED_MANIFEST);
     path = c_test_path(&directory, C_TEST_SIGNATURE_FILE);
     NEXUS_PROGRAM_CHECK(nexus_filesystem_path_exists(&path, &is_present, FALSE));
     C_TEST_REQUIRE(!is_present);
@@ -397,7 +397,7 @@ static void c_test_seal(const NexusPath *root, NexusDataArena *arena) {
   directory = c_test_package_create(root, "seal_link", "base", "1.0.0");
   path      = c_test_path(&directory, "out");
   C_TEST_REQUIRE(nexus_filesystem_symlink_create(root, &path)->code == GLOBAL_NEXUS_ERROR_SUCCESS);
-  C_TEST_REQUIRE(concordia_package_seal(NULL, &directory, c_test_seed)->code == GLOBAL_NEXUS_FILESYSTEM_ERROR_NOT_REGULAR_FILE);
+  C_TEST_REQUIRE(concordia_package_seal(NULL, &directory, c_test_seed)->code == GLOBAL_CONCORDIA_LIBRARY_UNSEALABLE_FILE);
 
   directory = c_test_path(root, "absent");
   C_TEST_REQUIRE(concordia_package_seal(NULL, &directory, c_test_seed)->code != GLOBAL_NEXUS_ERROR_SUCCESS);

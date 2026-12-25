@@ -9,6 +9,7 @@
 #define C_FAULT_LINK        "\"%s\" is a link"
 #define C_FAULT_NOT_FILE    "\"%s\" is not a regular file"
 #define C_FAULT_NOT_JSON    "concordia.json is not valid JSON (%s)"
+#define C_FAULT_UNPARSED    "concordia.json is not valid JSON"
 #define C_FAULT_TOO_LONG    "a path in it is too long"
 #define C_SEAL_NOT_RESTORED "the signature could not be written (%s), and the manifest could not be restored"
 #define C_FAULT_NO_MANIFEST "there is no concordia.json"
@@ -444,7 +445,7 @@ static NexusError *c_package_interfaces_record(ProteusRuntime *proteus, const Ne
       nexus_json_writer_key(writer, C_MEMBER_INTERFACES);
       c_interfaces_write(writer, loader, plugin);
     } else {
-      error = NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_NEXUS_JSON_ERROR_REFUSED, C_REFUSAL, directory->buffer, fault);
+      error = NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_CONCORDIA_LIBRARY_REFUSED_MANIFEST, C_REFUSAL, directory->buffer, fault);
     }
 
     destroy_error = proteus_plugin_loader_plugin_destroy(loader, plugin);
@@ -518,7 +519,7 @@ static NexusError *c_package_manifest_write(NexusDataArena *arena, ProteusRuntim
   fault = c_manifest_references_check(arena, manifest, listed, listed_count);
 
   if (fault != NULL) {
-    return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_NEXUS_JSON_ERROR_REFUSED, C_REFUSAL, directory->buffer, fault);
+    return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_CONCORDIA_LIBRARY_REFUSED_MANIFEST, C_REFUSAL, directory->buffer, fault);
   }
 
   /* The binary is among the files, so it lies in the package. */
@@ -561,18 +562,20 @@ static NexusError *c_package_seal_resolved(NexusDataArena *arena, ProteusRuntime
 
   for (i = 0U; i < file_count; i++) {
     if (files[i].type != NPT_FILE && files[i].type != NPT_DIRECTORY) {
-      return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_NEXUS_FILESYSTEM_ERROR_NOT_REGULAR_FILE, C_SEAL_NOT_FILE, directory->buffer, files[i].path);
+      return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_CONCORDIA_LIBRARY_UNSEALABLE_FILE, C_SEAL_NOT_FILE, directory->buffer, files[i].path);
     }
   }
 
   error = nexus_filesystem_bytes_read_beneath(arena, directory, C_MANIFEST_FILE, &bytes, &size);
 
-  if (error->code == GLOBAL_NEXUS_ERROR_SUCCESS) {
-    error = nexus_json_parse(arena, (const char *)bytes, size, &manifest);
-  }
-
   if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
     return error;
+  }
+
+  error = nexus_json_parse(arena, (const char *)bytes, size, &manifest);
+
+  if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
+    return NEXUS_PROGRAM_ERRORS_WRAP(error, GLOBAL_CONCORDIA_LIBRARY_REFUSED_MANIFEST, C_REFUSAL, directory->buffer, C_FAULT_UNPARSED);
   }
 
   fault = c_manifest_check(arena, manifest);
@@ -582,7 +585,7 @@ static NexusError *c_package_seal_resolved(NexusDataArena *arena, ProteusRuntime
   }
 
   if (fault != NULL) {
-    return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_NEXUS_JSON_ERROR_REFUSED, C_REFUSAL, directory->buffer, fault);
+    return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_CONCORDIA_LIBRARY_REFUSED_MANIFEST, C_REFUSAL, directory->buffer, fault);
   }
 
   error = c_package_manifest_write(arena, proteus, directory, files, file_count, manifest, builder);
@@ -673,8 +676,9 @@ static NexusError *c_package_local_write(NexusDataArena *arena, const NexusPath 
   nexus_json_writer_object_end(&writer);
   error = nexus_json_writer_finish(&writer);
 
+  /* An identifier that is not UTF-8 is one no manifest may hold. */
   if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
-    return error;
+    return NEXUS_PROGRAM_ERRORS_WRAP(error, GLOBAL_CONCORDIA_LIBRARY_REFUSED_MANIFEST, C_REFUSAL, directory->buffer, C_FAULT_UNPARSED);
   }
 
   /* Only the identifier can be at fault, and reading the manifest back says how. */
@@ -682,7 +686,7 @@ static NexusError *c_package_local_write(NexusDataArena *arena, const NexusPath 
 
   if (c_package_manifest_parse(arena, nexus_strings_string_builder_string_get(builder), nexus_strings_string_builder_length_get(builder),
                                &verification) == NULL) {
-    return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_NEXUS_JSON_ERROR_REFUSED, C_REFUSAL, directory->buffer, verification.detail);
+    return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_CONCORDIA_LIBRARY_REFUSED_MANIFEST, C_REFUSAL, directory->buffer, verification.detail);
   }
 
   nexus_filesystem_path_join(&manifest_path, C_MANIFEST_FILE);
@@ -691,7 +695,7 @@ static NexusError *c_package_local_write(NexusDataArena *arena, const NexusPath 
   error = nexus_filesystem_path_exists(&manifest_path, &is_present, FALSE);
 
   if (error->code == GLOBAL_NEXUS_ERROR_SUCCESS && is_present) {
-    return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_NEXUS_JSON_ERROR_REFUSED, C_REFUSAL, directory->buffer, C_FAULT_PRESENT);
+    return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_CONCORDIA_LIBRARY_REFUSED_MANIFEST, C_REFUSAL, directory->buffer, C_FAULT_PRESENT);
   }
 
   if (error->code == GLOBAL_NEXUS_ERROR_SUCCESS) {

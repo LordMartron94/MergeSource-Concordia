@@ -186,11 +186,11 @@ static void c_test_local_create(const NexusPath *root, NexusDataArena *arena) {
   nexus_memory_deallocate(text);
 
   /* An identifier no manifest may hold leaves nothing behind. */
-  nexus_memory_bytes_set(long_identifier, 'a', NEXUS_SIZEOF(long_identifier) - 1U);
+  nexus_memory_bytes_set(long_identifier, NEXUS_SIZEOF(long_identifier) - 1U, 'a');
   long_identifier[128] = '\0';
   directory            = c_test_path(&local, "refused");
-  C_TEST_REQUIRE(concordia_package_local_create(&directory, "")->code == GLOBAL_NEXUS_JSON_ERROR_REFUSED);
-  C_TEST_REQUIRE(concordia_package_local_create(&directory, long_identifier)->code == GLOBAL_NEXUS_JSON_ERROR_REFUSED);
+  C_TEST_REQUIRE(concordia_package_local_create(&directory, "")->code == GLOBAL_CONCORDIA_LIBRARY_REFUSED_MANIFEST);
+  C_TEST_REQUIRE(concordia_package_local_create(&directory, long_identifier)->code == GLOBAL_CONCORDIA_LIBRARY_REFUSED_MANIFEST);
   NEXUS_PROGRAM_CHECK(nexus_filesystem_path_exists(&directory, &is_present, FALSE));
   C_TEST_REQUIRE(!is_present);
 }
@@ -259,7 +259,7 @@ static void c_test_reload(const NexusPath *root, NexusDataArena *arena) {
   NEXUS_PROGRAM_CHECK(nexus_filesystem_directory_delete(&directory, TRUE));
   C_TEST_REQUIRE(concordia_catalog_package_reload(catalog, "third")->code != GLOBAL_NEXUS_ERROR_SUCCESS);
   C_TEST_REQUIRE(c_test_is_named(catalog, "third", "Third"));
-  C_TEST_REQUIRE(concordia_catalog_package_reload(catalog, "none")->code == GLOBAL_NEXUS_JSON_ERROR_REFUSED);
+  C_TEST_REQUIRE(concordia_catalog_package_reload(catalog, "none")->code == GLOBAL_CONCORDIA_LIBRARY_UNKNOWN_PACKAGE);
 
   NEXUS_PROGRAM_CHECK(concordia_catalog_memory_add(catalog, "{" C_TEST_HEAD "}", NULL));
   NEXUS_PROGRAM_CHECK(concordia_catalog_package_reload(catalog, "base"));

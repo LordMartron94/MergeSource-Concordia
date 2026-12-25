@@ -371,14 +371,14 @@ static void c_test_append_refused(const NexusPath *root, NexusDataArena *arena) 
 
   c_test_file_write(root, "refused.json", "[]");
   C_TEST_REQUIRE(concordia_patch_append(&file, COP_ADD, "weapon", "sword", "damage", c_test_json(arena, "\"1\""))->code ==
-                 GLOBAL_NEXUS_JSON_ERROR_REFUSED);
+                 GLOBAL_CONCORDIA_LIBRARY_REFUSED_PATCH);
   C_TEST_REQUIRE(concordia_patch_append(&file, COP_ADD_RECORD, "weapon", "sword", NULL, c_test_json(arena, "1"))->code ==
-                 GLOBAL_NEXUS_JSON_ERROR_REFUSED);
-  C_TEST_REQUIRE(concordia_patch_append(&file, COP_SET, "", "sword", "damage", c_test_json(arena, "1"))->code == GLOBAL_NEXUS_JSON_ERROR_REFUSED);
+                 GLOBAL_CONCORDIA_LIBRARY_REFUSED_PATCH);
+  C_TEST_REQUIRE(concordia_patch_append(&file, COP_SET, "", "sword", "damage", c_test_json(arena, "1"))->code == GLOBAL_CONCORDIA_LIBRARY_REFUSED_PATCH);
   c_test_file_expect(&file, "[]", __LINE__);
 
   c_test_file_write(root, "refused.json", "{}");
-  C_TEST_REQUIRE(concordia_patch_append(&file, COP_REMOVE_RECORD, "weapon", "sword", NULL, NULL)->code == GLOBAL_NEXUS_JSON_ERROR_REFUSED);
+  C_TEST_REQUIRE(concordia_patch_append(&file, COP_REMOVE_RECORD, "weapon", "sword", NULL, NULL)->code == GLOBAL_CONCORDIA_LIBRARY_REFUSED_PATCH);
   c_test_file_expect(&file, "{}", __LINE__);
   C_TEST_REQUIRE(concordia_patch_append(&missing, COP_REMOVE_RECORD, "weapon", "sword", NULL, NULL)->code != GLOBAL_NEXUS_ERROR_SUCCESS);
 }

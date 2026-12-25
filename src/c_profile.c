@@ -248,7 +248,7 @@ NexusError *concordia_profile_read(NexusDataArena *arena, const NexusPath *path,
   nexus_memory_deallocate(bytes);
 
   if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
-    return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_NEXUS_JSON_ERROR_REFUSED, C_REFUSAL, path->buffer, C_PROFILE_NOT_JSON);
+    return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_CONCORDIA_LIBRARY_REFUSED_PROFILE, C_REFUSAL, path->buffer, C_PROFILE_NOT_JSON);
   }
 
   fault = tree->kind == NJK_OBJECT ? c_manifest_form_check(arena, tree, c_profile_members) : C_PROFILE_NOT_OBJECT;
@@ -260,7 +260,7 @@ NexusError *concordia_profile_read(NexusDataArena *arena, const NexusPath *path,
   }
 
   if (fault != NULL) {
-    return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_NEXUS_JSON_ERROR_REFUSED, C_REFUSAL, path->buffer, fault);
+    return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_CONCORDIA_LIBRARY_REFUSED_PROFILE, C_REFUSAL, path->buffer, fault);
   }
 
   *out_profile = profile;

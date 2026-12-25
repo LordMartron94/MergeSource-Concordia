@@ -179,7 +179,7 @@ static void c_test_malformed(const NexusPath *root, NexusDataArena *arena) {
     c_test_file_write(root, "bad.json", texts[i]);
     error = concordia_profile_read(arena, &path, &read, &found);
 
-    if (error->code == GLOBAL_NEXUS_ERROR_SUCCESS) {
+    if (error->code != GLOBAL_CONCORDIA_LIBRARY_REFUSED_PROFILE) {
       c_test_failure_report(__FILE__, __LINE__, texts[i]);
     }
   }

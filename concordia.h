@@ -21,6 +21,28 @@ Errors:
 #include <proteus_plugin_api.h>
 
 /* ---------------------------------------------------------------------------- */
+/* ERRORS                                                                       */
+/* ---------------------------------------------------------------------------- */
+
+#define CONCORDIA_ERROR_LIBRARY_IDENTIFIER        NEXUS_PROGRAM_ERROR_LIBRARY_IDENTIFIER_CREATE('C', 'N', 'C', 'D')
+#define CONCORDIA_ERROR_LIBRARY_SYSTEM_IDENTIFIER NEXUS_PROGRAM_ERROR_FACILITY_IDENTIFIER_CREATE('L', 'I', 'B', 'R')
+
+/*
+Summary: ConcordiaError, what Concordia itself refuses, as
+  GLOBAL_CONCORDIA_LIBRARY_*. A failure of a lower layer keeps its own code.
+*/
+#define CONCORDIA_LIBRARY_ERROR_LIST(X, library, facility)                                                                                           \
+  X(CONCORDIA_LIBRARY_REFUSED_MANIFEST, 0U, 1U, library, facility)                                                                                   \
+  X(CONCORDIA_LIBRARY_REFUSED_PROFILE, 0U, 2U, library, facility)                                                                                    \
+  X(CONCORDIA_LIBRARY_REFUSED_PATCH, 0U, 3U, library, facility)                                                                                      \
+  X(CONCORDIA_LIBRARY_UNSEALABLE_FILE, 0U, 4U, library, facility)                                                                                    \
+  X(CONCORDIA_LIBRARY_UNKNOWN_PACKAGE, 0U, 5U, library, facility)                                                                                    \
+  X(CONCORDIA_LIBRARY_SEALED_PACKAGE, 0U, 6U, library, facility)
+
+NEXUS_ERROR_FACILITY_DEFINE(ConcordiaError, CONCORDIA_ERROR_LIBRARY_IDENTIFIER, CONCORDIA_ERROR_LIBRARY_SYSTEM_IDENTIFIER,
+                            CONCORDIA_LIBRARY_ERROR_LIST)
+
+/* ---------------------------------------------------------------------------- */
 /* PACKAGES                                                                     */
 /* ---------------------------------------------------------------------------- */
 
@@ -238,9 +260,9 @@ Params:
   directory   the package's own directory; borrowed
   identifier  borrowed
 Errors:
-  NULL arguments assert. Returns NEXUS_JSON_ERROR_REFUSED, with nothing
-  written, for an identifier no manifest may hold and for a directory that has
-  a concordia.json, and an OS error for I/O.
+  NULL arguments assert. Returns CONCORDIA_LIBRARY_REFUSED_MANIFEST, with
+  nothing written, for an identifier no manifest may hold and for a directory
+  that has a concordia.json, and an OS error for I/O.
 See: concordia_patch_append. The manifest requires nothing, so only the bytes
   of the identifier order the package against others it has no tie to;
   COK_ORDER_AFTER says that it patches after one of them.
@@ -258,8 +280,8 @@ Description:
   package is gone, which moves the indices after it, so compute plans again.
   Packages and issue lists handed out before stay as they were.
 Errors:
-  NULL arguments assert. Returns NEXUS_JSON_ERROR_REFUSED for a name the
-  catalog never read, and an error for an unreadable directory or an I/O
+  NULL arguments assert. Returns CONCORDIA_LIBRARY_UNKNOWN_PACKAGE for a name
+  the catalog never read, and an error for an unreadable directory or an I/O
   failure; the catalog is then unchanged.
 */
 extern NEXUS_NODISCARD NexusError *concordia_catalog_package_reload(ConcordiaCatalog *catalog, const char *identifier);
@@ -278,10 +300,11 @@ Params:
 Ownership: everything given is borrowed for the call.
 Errors:
   A NULL directory or private_key asserts. Returns
-  NEXUS_JSON_ERROR_REFUSED for a manifest that concordia_catalog_package_add
-  would reject, for a binary of another identifier or version and for a binary
-  without a proteus, NEXUS_FILESYSTEM_ERROR_NOT_REGULAR_FILE for a link or a
-  special file in the directory, Proteus's error for a binary it does not
+  CONCORDIA_LIBRARY_REFUSED_MANIFEST for a manifest that
+  concordia_catalog_package_add would reject, for a binary of another identifier
+  or version and for a binary without a proteus,
+  CONCORDIA_LIBRARY_UNSEALABLE_FILE for a link or a special file in the
+  directory, Proteus's error for a binary it does not
   admit, NEXUS_FILESYSTEM_ERROR_PATH_TOO_LONG for a tree too deep to name, and
   an OS error for I/O. Nothing is written when the package is refused. When the
   signature cannot be written, the manifest that was there is put back; a
@@ -433,7 +456,7 @@ that the application built, the first holds.
 Summary: concordia_profile_read reads a profile. A missing file is not an error:
   the profile is empty and *out_found FALSE.
 Ownership: everything out_profile points to lives in arena.
-Errors: a NULL argument asserts. Returns NEXUS_JSON_ERROR_REFUSED for a file that
+Errors: a NULL argument asserts. Returns CONCORDIA_LIBRARY_REFUSED_PROFILE for a file that
   is not JSON, has another format number, a member or kind that is not above,
   lacks one that is needed or enables an identifier twice, and an OS error for I/O. out_profile is then empty
   and *out_found FALSE.
@@ -890,8 +913,9 @@ Params:
 Errors:
   A NULL patch_file, type or record, an unknown operation and a field or value
   that the operation does not take, or lacks, assert. Returns
-  NEXUS_JSON_ERROR_REFUSED for a file that is not a JSON array and for an empty
-  name or a value the operation cannot have, and an OS error for I/O. The file
+  CONCORDIA_LIBRARY_REFUSED_PATCH for a file that is a JSON value but no array
+  and for an empty name or a value the operation cannot have, Nexus's error for
+  a file that is not JSON, and an OS error for I/O. The file
   is then as it was.
 */
 extern NEXUS_NODISCARD NexusError *concordia_patch_append(const NexusPath *patch_file, ConcordiaOperation operation, const char *type,

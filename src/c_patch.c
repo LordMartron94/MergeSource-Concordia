@@ -177,7 +177,7 @@ static NexusError *c_patch_file_build(NexusDataArena *arena, const NexusPath *pa
   }
 
   if (entries->kind != NJK_ARRAY) {
-    return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_NEXUS_JSON_ERROR_REFUSED, C_REFUSAL, patch_file->buffer, C_FAULT_NOT_ARRAY);
+    return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_CONCORDIA_LIBRARY_REFUSED_PATCH, C_REFUSAL, patch_file->buffer, C_FAULT_NOT_ARRAY);
   }
 
   error = c_patch_entries_write(entries, operation, builder);
@@ -194,7 +194,7 @@ static NexusError *c_patch_file_build(NexusDataArena *arena, const NexusPath *pa
   fault = c_patch_operation_read(arena, written->items[entries->count], &checked);
 
   if (fault != NULL) {
-    return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_NEXUS_JSON_ERROR_REFUSED, C_REFUSAL, patch_file->buffer, fault);
+    return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_CONCORDIA_LIBRARY_REFUSED_PATCH, C_REFUSAL, patch_file->buffer, fault);
   }
 
   return NEXUS_PROGRAM_ERROR_SUCCESS();

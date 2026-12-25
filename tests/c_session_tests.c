@@ -179,14 +179,14 @@ static void c_test_seal_binary(const CTestHost *host, const NexusPath *root) {
       __LINE__);
 
   directory = c_test_package_write(root, "misnamed", "wrong", "1.0.0", C_TEST_PLUGIN_BASE, "");
-  C_TEST_REQUIRE(concordia_package_seal(host->proteus, &directory, c_test_seed)->code == GLOBAL_NEXUS_JSON_ERROR_REFUSED);
+  C_TEST_REQUIRE(concordia_package_seal(host->proteus, &directory, c_test_seed)->code == GLOBAL_CONCORDIA_LIBRARY_REFUSED_MANIFEST);
   C_TEST_REQUIRE(!c_test_exists(&directory, C_TEST_SIGNATURE_FILE));
 
   directory = c_test_package_write(root, "misnumbered", "base", "1.0.1", C_TEST_PLUGIN_BASE, "");
-  C_TEST_REQUIRE(concordia_package_seal(host->proteus, &directory, c_test_seed)->code == GLOBAL_NEXUS_JSON_ERROR_REFUSED);
+  C_TEST_REQUIRE(concordia_package_seal(host->proteus, &directory, c_test_seed)->code == GLOBAL_CONCORDIA_LIBRARY_REFUSED_MANIFEST);
 
   directory = c_test_package_write(root, "runtimeless", "base", "1.0.0", C_TEST_PLUGIN_BASE, "");
-  C_TEST_REQUIRE(concordia_package_seal(NULL, &directory, c_test_seed)->code == GLOBAL_NEXUS_JSON_ERROR_REFUSED);
+  C_TEST_REQUIRE(concordia_package_seal(NULL, &directory, c_test_seed)->code == GLOBAL_CONCORDIA_LIBRARY_REFUSED_MANIFEST);
 
   C_TEST_REQUIRE(c_test_constructed == constructed);
 }

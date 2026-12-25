@@ -305,7 +305,7 @@ NexusError *concordia_catalog_package_reload(ConcordiaCatalog *catalog, const ch
   }
 
   if (!is_known) {
-    return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_NEXUS_JSON_ERROR_REFUSED, C_CATALOG_UNKNOWN, identifier);
+    return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_CONCORDIA_LIBRARY_UNKNOWN_PACKAGE, C_CATALOG_UNKNOWN, identifier);
   }
 
   /* The lists handed out stay in the arena; new ones are built. */
