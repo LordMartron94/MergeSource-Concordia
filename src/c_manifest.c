@@ -30,7 +30,8 @@ static const CMember c_incompatibility_members[] = {
     {C_MEMBER_SEVERITY, CMK_SEVERITY, TRUE, NULL}, {C_MEMBER_PARTIES, CMK_OBJECTS, TRUE, c_reference_members},
     {C_MEMBER_REASON, CMK_STRING, TRUE, NULL},     {NULL, CMK_STRING, FALSE, NULL}};
 
-static const CMember c_hook_members[] = {{"point", CMK_STRING, TRUE, NULL}, {"replaces", CMK_BOOLEAN, FALSE, NULL}, {NULL, CMK_STRING, FALSE, NULL}};
+static const CMember c_hook_members[] = {
+    {C_MEMBER_POINT, CMK_STRING, TRUE, NULL}, {"replaces", CMK_BOOLEAN, FALSE, NULL}, {NULL, CMK_STRING, FALSE, NULL}};
 
 static const CMember c_manifest_members[] = {{C_MEMBER_FORMAT, CMK_FORMAT, TRUE, NULL},
                                              {C_MEMBER_ID, CMK_IDENTIFIER, TRUE, NULL},
@@ -45,8 +46,8 @@ static const CMember c_manifest_members[] = {{C_MEMBER_FORMAT, CMK_FORMAT, TRUE,
                                              {C_MEMBER_INCOMPATIBILITIES, CMK_OBJECTS, FALSE, c_incompatibility_members},
                                              {C_MEMBER_RESOLVES, CMK_OBJECTS, FALSE, c_reference_members},
                                              {C_MEMBER_PATCHES, CMK_STRINGS, FALSE, NULL},
-                                             {"declares", CMK_STRINGS, FALSE, NULL},
-                                             {"hooks", CMK_OBJECTS, FALSE, c_hook_members},
+                                             {C_MEMBER_DECLARES, CMK_STRINGS, FALSE, NULL},
+                                             {C_MEMBER_HOOKS, CMK_OBJECTS, FALSE, c_hook_members},
                                              {C_MEMBER_INTERFACES, CMK_TABLE, FALSE, NULL},
                                              {C_MEMBER_FILES, CMK_HASHES, FALSE, NULL},
                                              {NULL, CMK_STRING, FALSE, NULL}};

@@ -10,6 +10,7 @@
 #define C_FAULT_DIFFERS           "\" differs from its hash"
 #define C_FAULT_INTERFACES_DIFFER "the binary's interfaces differ from the manifest's"
 #define C_FAULT_POINT_UNDECLARED  "no such point is declared"
+#define C_FAULT_HOOK_UNLISTED     "its manifest lists no hook on this point"
 
 /* One package of the plan. */
 typedef struct CSessionEntry {
@@ -24,8 +25,9 @@ struct ConcordiaSession {
 
   const ConcordiaData *data; /* what plugins read; non-NULL once every plugin has started */
 
-  CHooks hooks;
-  uint32 starting; /* the entry whose plugin is starting, whose points and hooks arrive */
+  CHooks  hooks;
+  uint32  starting; /* the entry whose plugin is starting, whose points and hooks arrive */
+  boolean is_starting;
 
   CSessionEntry *entries; /* in plan order */
   uint32         entry_count;
@@ -65,12 +67,46 @@ static void c_session_hook_refuse(ConcordiaSession *session, const char *point, 
   c_session_issue_add(session, &issue);
 }
 
+/* Summary: TRUE when the manifest's "declares" lists the point. */
+static boolean c_session_point_is_listed(const ConcordiaPackage *package, const char *point) {
+  const NexusJson *declares = nexus_json_member_get(package->manifest, C_MEMBER_DECLARES);
+  uint32           i;
+
+  for (i = 0U; declares != NULL && i < declares->count; i++) {
+    if (nexus_strings_string_equals(declares->items[i]->text, point)) {
+      return TRUE;
+    }
+  }
+
+  return FALSE;
+}
+
+/* Summary: the entry of the manifest's "hooks" on the point, or NULL. */
+static const NexusJson *c_session_hook_listing_find(const ConcordiaPackage *package, const char *point) {
+  const NexusJson *hooks = nexus_json_member_get(package->manifest, C_MEMBER_HOOKS);
+  uint32           i;
+
+  for (i = 0U; hooks != NULL && i < hooks->count; i++) {
+    if (nexus_strings_string_equals(nexus_json_member_text_get(hooks->items[i], C_MEMBER_POINT), point)) {
+      return hooks->items[i];
+    }
+  }
+
+  return NULL;
+}
+
 /* Summary: concordia.hooks, whose context is the session. */
 static void c_session_point_declare(void *context, const char *point, ConcordiaFunction *original) {
   ConcordiaSession *session = (ConcordiaSession *)context;
   CHookPoint        declared;
 
   NEXUS_PROGRAM_PRECONDITION(point != NULL && original != NULL, "concordia.hooks point_declare: NULL argument");
+
+  /* A point of a name already declared keeps its first function. */
+  if (!session->is_starting || !c_session_point_is_listed(session->entries[session->starting].package, point) ||
+      c_hooks_point_find(&session->hooks, point) != NULL) {
+    return;
+  }
 
   declared.name     = nexus_data_arena_text_copy(&session->arena, point, nexus_strings_string_length_get(point));
   declared.original = original;
@@ -83,6 +119,17 @@ static boolean c_session_hook_add(void *context, const char *point, ConcordiaFun
   CHook             added;
 
   NEXUS_PROGRAM_PRECONDITION(point != NULL && hook != NULL && out_next != NULL, "concordia.hooks hook_add: NULL argument");
+
+  /* Once every plugin has started the chains are linked, and nothing says whose a late hook would be. */
+  if (!session->is_starting) {
+    return FALSE;
+  }
+
+  if (c_session_hook_listing_find(session->entries[session->starting].package, point) == NULL) {
+    c_session_hook_refuse(session, point, C_FAULT_HOOK_UNLISTED);
+
+    return FALSE;
+  }
 
   declared = c_hooks_point_find(&session->hooks, point);
 
@@ -390,8 +437,10 @@ static NexusError *c_session_plugin_start(ConcordiaSession *session, uint32 numb
     }
   }
 
-  session->starting = number;
-  error             = proteus_plugin_loader_plugin_start(session->loader, entry->plugin);
+  session->starting    = number;
+  session->is_starting = TRUE;
+  error                = proteus_plugin_loader_plugin_start(session->loader, entry->plugin);
+  session->is_starting = FALSE;
 
   if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
     /* A missing interface is better explained by why it was not connected. */

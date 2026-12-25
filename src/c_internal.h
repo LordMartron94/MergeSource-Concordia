@@ -27,6 +27,9 @@
 #define C_MEMBER_INCOMPATIBILITIES "incompatibilities"
 #define C_MEMBER_EXCLUSIVE         "exclusive"
 #define C_MEMBER_PROVIDES          "provides"
+#define C_MEMBER_DECLARES          "declares"
+#define C_MEMBER_HOOKS             "hooks"
+#define C_MEMBER_POINT             "point"
 
 #define C_FAULT_NOT_INSTALLED "it is not installed" /* what a profile enables and no catalog has */
 

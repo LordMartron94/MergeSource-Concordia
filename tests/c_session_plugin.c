@@ -79,7 +79,15 @@ static int32 c_plugin_damage(void *context) {
   return head == NULL ? -1 : head(1);
 }
 
-PROTEUS_EXPORT_DEFINE(CTestChain) = {NULL, c_plugin_damage};
+static boolean c_plugin_hook_late(void *context) {
+  static ConcordiaFunction *next = NULL;
+
+  (void)context;
+
+  return ConcordiaHooks_hook_add(&ConcordiaHooks_import, C_TEST_POINT, (ConcordiaFunction *)c_plugin_original, &next);
+}
+
+PROTEUS_EXPORT_DEFINE(CTestChain) = {NULL, c_plugin_damage, c_plugin_hook_late};
 #endif
 
 #ifdef C_PLUGIN_HOOKS
@@ -104,6 +112,7 @@ static NexusError *c_plugin_load(const ProteusState *state, void **out_user_data
 
 #ifdef C_PLUGIN_OWNS
   ConcordiaHooks_point_declare(&ConcordiaHooks_import, C_TEST_POINT, (ConcordiaFunction *)c_plugin_original);
+  c_plugin_note(ConcordiaHooks_point_get(&ConcordiaHooks_import, C_TEST_POINT) == NULL ? "unready " : "ready ");
 #endif
 
 #ifdef C_PLUGIN_HOOKS

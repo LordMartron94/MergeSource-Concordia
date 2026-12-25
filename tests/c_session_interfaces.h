@@ -22,8 +22,11 @@ extern void c_session_tests_mark(void);
 #define C_TEST_POINT "test.damage"
 typedef int32 CTestDamage(int32 value);
 
-/* How the host calls the owner of the point: what its chain answers for 1. */
-#define C_TEST_CHAIN_FUNCTIONS(F, I) F(I, int32, damage)
+/*
+How the host calls the owner of the point: what its chain answers for 1, and
+whether a hook it adds now, after the start, is taken.
+*/
+#define C_TEST_CHAIN_FUNCTIONS(F, I) F(I, int32, damage) F(I, boolean, hook_late)
 PROTEUS_INTERFACE_DEFINE(CTestChain, "test.chain", 1, 0, C_TEST_CHAIN_FUNCTIONS, PROTEUS_NO_TYPES)
 
 /* How the host asks a reader to report one value: its text, or "none". */
