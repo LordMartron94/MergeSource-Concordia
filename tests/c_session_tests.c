@@ -475,7 +475,7 @@ static void c_test_failure(const CTestHost *host, const NexusPath *root) {
   c_test_issue_expect(issues, 0U, CIK_LOAD_FAILED, "failing", NULL, NULL, __LINE__);
   c_test_issue_expect(issues, 1U, CIK_REQUIREMENT_LEFT_OUT, "needs", "failing", "failing", __LINE__);
   c_test_issue_expect(issues, 2U, CIK_REQUIREMENT_LEFT_OUT, "onward", "needs", "failing", __LINE__);
-  c_test_detail_expect(issues, 0U, "failed during initialization", __LINE__);
+  c_test_detail_expect(issues, 0U, "failed during initialization: cannot start", __LINE__);
   C_TEST_REQUIRE(concordia_session_plugin_get(session, "failing") == NULL);
   C_TEST_REQUIRE(c_test_run_probe(&run, session, "app") == 1);
 
