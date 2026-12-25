@@ -32,6 +32,11 @@ typedef struct CSessionCaller {
   uint32            entry; /* of the plan; entry_count for a table of no planned plugin */
 } CSessionCaller;
 
+/*
+The session and its callers live in the catalog's arena: they are the context of
+tables that a plugin may still hold after the session stopped, when data is NULL
+and nothing is starting. The rest lives in the session's own arena.
+*/
 struct ConcordiaSession {
   NexusDataArena arena;
   PPluginLoader *loader;
@@ -655,14 +660,15 @@ NexusError *concordia_session_start(const ConcordiaCatalog *catalog, const Conco
   NEXUS_PROGRAM_PRECONDITION(catalog != NULL && plan != NULL && loader != NULL && out_session != NULL, "concordia_session_start: NULL argument");
 
   *out_session = NULL;
-  session      = (ConcordiaSession *)nexus_memory_allocate(NEXUS_SIZEOF(*session));
+  session      = (ConcordiaSession *)nexus_data_arena_allocate(c_catalog_arena_get(catalog), NEXUS_SIZEOF(*session));
   nexus_memory_bytes_clear(session, NEXUS_SIZEOF(*session));
   nexus_data_arena_initialize(&session->arena);
   session->loader      = loader;
   session->entry_count = plan->count;
   session->entries     = (CSessionEntry *)nexus_data_arena_allocate(&session->arena, (uint_large)plan->count * NEXUS_SIZEOF(*session->entries));
 
-  session->callers = (CSessionCaller *)nexus_data_arena_allocate(&session->arena, ((uint_large)plan->count + 1U) * NEXUS_SIZEOF(*session->callers));
+  session->callers =
+      (CSessionCaller *)nexus_data_arena_allocate(c_catalog_arena_get(catalog), ((uint_large)plan->count + 1U) * NEXUS_SIZEOF(*session->callers));
 
   for (i = 0U; i <= plan->count; i++) {
     session->callers[i].session = session;
@@ -782,8 +788,11 @@ NexusError *concordia_session_stop(ConcordiaSession *session) {
   }
 
   c_session_interfaces_withdraw(session);
+
+  /* A table still held answers from these, so that it reads nothing released below. */
+  session->data        = NULL;
+  session->is_starting = FALSE;
   nexus_data_arena_release(&session->arena);
-  nexus_memory_deallocate(session);
 
   return NEXUS_PROGRAM_ERROR_SUCCESS();
 }

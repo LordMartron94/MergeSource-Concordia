@@ -103,6 +103,13 @@ extern boolean c_version_range_holds(const char *range, NexusSemanticVersion ver
 extern ConcordiaIssue c_issue_create(ConcordiaIssueKind kind, const char *package, const char *other, const char *detail);
 
 /* ---------------------------------------------------------------------------- */
+/* CATALOG                                                                       */
+/* ---------------------------------------------------------------------------- */
+
+/* Summary: the arena the catalog lives in, for what must last as long. */
+extern NexusDataArena *c_catalog_arena_get(const ConcordiaCatalog *catalog);
+
+/* ---------------------------------------------------------------------------- */
 /* MANIFEST                                                                      */
 /* ---------------------------------------------------------------------------- */
 

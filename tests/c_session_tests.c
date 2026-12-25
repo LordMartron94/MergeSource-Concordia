@@ -1071,6 +1071,62 @@ static void c_test_offers_withdrawn(const CTestHost *host, const NexusPath *root
   c_test_run_destroy(&run);
 }
 
+/* Summary: a plugin of a written package, loaded by the application itself and not by a session. */
+static PPlugin *c_test_own_load(CTestRun *run, const NexusPath *directory) {
+  NexusPath binary = c_test_path(directory, C_TEST_BINARY);
+  PPlugin  *plugin = NULL;
+
+  NEXUS_PROGRAM_CHECK(proteus_plugin_loader_plugin_load(run->loader, &binary, &plugin));
+
+  return plugin;
+}
+
+/*
+Summary: a plugin that the application loaded while a session ran keeps its
+  tables when the session stops, and gets nothing through them.
+*/
+static void c_test_tables_after_stop(const CTestHost *host, const NexusPath *root) {
+  NexusPath         directory = c_test_path(root, "outlived");
+  NexusPath         reader_directory;
+  NexusPath         owner_directory;
+  ConcordiaSession *session;
+  PPlugin          *reader;
+  PPlugin          *owner;
+  CTestRun          run;
+
+  c_test_run_create(host, &run, c_test_open_loader_create(host));
+  c_test_content_package(host, &run, &directory, "weapons", C_TEST_SWORD_ADD, "");
+  reader_directory = c_test_run_package(host, &run, &directory, "reader", C_TEST_PLUGIN_READER, "");
+  owner_directory  = c_test_run_package(host, &run, &directory, "owner", C_TEST_PLUGIN_OWNER, C_TEST_DECLARES);
+  session          = c_test_run_start(&run, NULL);
+  reader           = c_test_own_load(&run, &reader_directory);
+  owner            = c_test_own_load(&run, &owner_directory);
+  NEXUS_PROGRAM_CHECK(PROTEUS_BIND(run.loader, reader, CTestReader, &run.reader));
+  NEXUS_PROGRAM_CHECK(PROTEUS_BIND(run.loader, owner, CTestChain, &run.chain));
+
+  run.length = 0U;
+  nexus_memory_bytes_clear(run.written, NEXUS_SIZEOF(run.written));
+  CTestReader_report(&run.reader, "weapon", "sword", "damage");
+  C_TEST_REQUIRE(CTestChain_damage(&run.chain) == 1);
+  c_test_run_written_expect(&run, "10", __LINE__);
+
+  NEXUS_PROGRAM_CHECK(concordia_session_stop(session));
+
+  run.length = 0U;
+  nexus_memory_bytes_clear(run.written, NEXUS_SIZEOF(run.written));
+  CTestReader_report(&run.reader, "weapon", "sword", "damage");
+  c_test_run_written_expect(&run, "none ", __LINE__);
+  C_TEST_REQUIRE(CTestChain_damage(&run.chain) == -1);
+  C_TEST_REQUIRE(!CTestChain_hook_late(&run.chain));
+  CTestChain_declare_late(&run.chain);
+
+  run.length = 0U;
+  nexus_memory_bytes_clear(run.written, NEXUS_SIZEOF(run.written));
+  NEXUS_PROGRAM_CHECK(proteus_plugin_loader_plugin_destroy(run.loader, owner));
+  NEXUS_PROGRAM_CHECK(proteus_plugin_loader_plugin_destroy(run.loader, reader));
+  c_test_run_destroy(&run);
+}
+
 /* Summary: the loader trusts a binary's hash only for as long as its admission takes. */
 static void c_test_hash_trust(const CTestHost *host, const NexusPath *root) {
   static const byte other[NEXUS_HASH_SHA256_SIZE] = {7U};
@@ -1188,6 +1244,7 @@ int main(int argc, char **argv) {
   c_test_data(&host, &root);
   c_test_values(&host, &root);
   c_test_offers_withdrawn(&host, &root);
+  c_test_tables_after_stop(&host, &root);
   c_test_hook_chain(&host, &root);
   c_test_hook_undeclared(&host, &root);
   c_test_hook_unlisted(&host, &root);

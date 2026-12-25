@@ -652,7 +652,8 @@ extern const ConcordiaProposal *concordia_proposal_compute(NexusDataArena *arena
 /*
 Summary: ConcordiaSession is what one start of a plan loaded.
 Ownership: from concordia_session_start; release with concordia_session_stop.
-  It borrows the loader and the catalog, which must outlive it.
+  It borrows the loader and the catalog, which must outlive it, and whose arena
+  must also outlive every plugin that holds a table the session offered.
 */
 typedef struct ConcordiaSession ConcordiaSession;
 
@@ -676,9 +677,11 @@ Description:
   before that. What field_get gives is valid until the session is stopped.
   Stopping, and a start that returns no session, withdraw both offers from the
   loader: a plugin that requires either is then refused. A plugin that the
-  application itself loaded while they were offered keeps its table, so unload
-  it first. The withdrawal is by name, so it also takes the offers of another
-  session on the same loader.
+  application itself loaded while they were offered keeps its tables, which stay
+  safe while the catalog's arena lives: field_get and point_get give NULL,
+  hook_add FALSE and point_declare does nothing. For that each start takes a
+  little of that arena that stays taken. The withdrawal is by name, so it also
+  takes the offers of another session on the same loader.
   Two packages that replace one hook point are a session issue,
   CIK_HOOK_REPLACED_TWICE, a warning.
   A requirement that a forced order runs against starts later than what requires
