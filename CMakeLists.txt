@@ -106,6 +106,26 @@ if(BUILD_TESTING)
         add_executable(concordia_propose_packages_example examples/c_propose_packages.c)
         target_link_libraries(concordia_propose_packages_example PRIVATE ${concordia_project_options} Concordia::Concordia)
 
+        # The example application and its two plugins, run as a test of their own.
+        add_executable(concordia_application_example examples/c_application.c)
+        target_link_libraries(concordia_application_example PRIVATE ${concordia_project_options} Concordia::Concordia Echo::Echo)
+
+        foreach(plugin magic fire)
+            add_library(concordia_example_${plugin} SHARED examples/c_${plugin}_plugin.c)
+            target_include_directories(concordia_example_${plugin} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+            target_link_libraries(concordia_example_${plugin} PRIVATE ${concordia_project_options} Nexus::Nexus Proteus::PluginAPI)
+            set_target_properties(concordia_example_${plugin} PROPERTIES C_VISIBILITY_PRESET hidden)
+            add_dependencies(concordia_application_example concordia_example_${plugin})
+        endforeach()
+
+        add_test(NAME concordia_application_example_tests COMMAND "${CMAKE_COMMAND}"
+            "-DAPPLICATION=$<TARGET_FILE:concordia_application_example>"
+            "-DMAGIC=$<TARGET_FILE:concordia_example_magic>"
+            "-DFIRE=$<TARGET_FILE:concordia_example_fire>"
+            "-DWORK_DIRECTORY=${CMAKE_CURRENT_BINARY_DIR}/application-example"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/examples/c_application_test.cmake")
+        set_tests_properties(concordia_application_example_tests PROPERTIES TIMEOUT 120)
+
         add_test(NAME concordia_seal_tests COMMAND "${CMAKE_COMMAND}"
             "-DSEAL=$<TARGET_FILE:concordia_seal>"
             "-DLIST=$<TARGET_FILE:concordia_list_packages_example>"

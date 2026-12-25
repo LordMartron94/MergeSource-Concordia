@@ -9,11 +9,6 @@ Description:
   object's create function, until the caller releases it, and returned pointers
   are read-only. Nothing is thread-safe: serialize all use of one catalog and
   what is made from it.
-  Built so far: sealing packages, the catalog with local and memory packages,
-  reload and its issues, concordia_issue_format, profiles and their overrides,
-  concordia_plan_compute, concordia_trust_loader_apply, sessions with their
-  hooks, the journal and patched data with its history. The other declarations
-  have no definition yet, so calling one fails to link.
 Layer: above Nexus, Proteus and Ordo.
 Errors:
   "asserts" in this file means a Nexus precondition: it halts a developer build
@@ -234,6 +229,9 @@ Errors:
   NULL arguments assert. Returns NEXUS_JSON_ERROR_REFUSED, with nothing
   written, for an identifier no manifest may hold and for a directory that has
   a concordia.json, and an OS error for I/O.
+See: concordia_patch_append. The manifest requires nothing, so only the bytes
+  of the identifier order the package against others it has no tie to;
+  COK_ORDER_AFTER says that it patches after one of them.
 */
 extern NEXUS_NODISCARD NexusError *concordia_package_local_create(const NexusPath *directory, const char *identifier);
 /*
@@ -543,7 +541,22 @@ typedef struct ConcordiaProposal {
   ConcordiaIssues         issues;
 } ConcordiaProposal;
 
-/* options may be NULL. */
+/*
+Summary: concordia_proposal_compute gives a changed profile under which every
+  enabled package loads, and applies nothing.
+Description:
+  It enables packages and chooses versions, providers and resolvers. It disables
+  a package or adds an override only when options allow it. It keeps what is
+  enabled before it ignores nothing, then keeps a chosen version, then enables
+  no provider but the chosen one, then prefers the newest version.
+Params: options  may be NULL: the default step limit, nothing more allowed
+Returns: the proposal. Its issues are those of the given profile's plan when
+  nothing changes or the search gave up, those of the proposed profile's plan
+  when there is one, and why nothing holds when it is impossible.
+Ownership: the proposal lives in arena; strings in it are also the catalog's and
+  the profile's, which must outlive it.
+Errors: a NULL arena, catalog or profile asserts.
+*/
 extern const ConcordiaProposal *concordia_proposal_compute(NexusDataArena *arena, const ConcordiaCatalog *catalog, const ConcordiaProfile *profile,
                                                            const ConcordiaProposalOptions *options);
 
@@ -617,6 +630,9 @@ Summary: concordia_session_plugin_get gives a started plugin, for binding its
   exports to the host.
 Returns: the plugin, or NULL when that package did not start or has no binary.
 Ownership: the session's; do not unload or destroy it.
+See: to bind an interface the plugin exports, require it on the loader before
+  concordia_session_start (PROTEUS_REQUIRE, optional) and bind it afterwards
+  (PROTEUS_BIND), which asserts for an interface that was never required.
 Errors: a NULL session or identifier asserts.
 */
 extern PPlugin *concordia_session_plugin_get(const ConcordiaSession *session, const char *identifier);
@@ -732,6 +748,9 @@ extern const NexusJson *concordia_data_record_get(const ConcordiaData *data, con
 /*
 Summary: concordia_data_field_get gives one field after all patches; NULL when
   there is none.
+Description:
+  Of a number, "real" is the nearest double; "integer" holds it only when it is
+  written without fraction or exponent, and is 0 otherwise.
 Errors: a NULL argument asserts.
 */
 extern const NexusJson *concordia_data_field_get(const ConcordiaData *data, const char *type, const char *record, const char *field);

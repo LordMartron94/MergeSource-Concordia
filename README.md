@@ -6,12 +6,9 @@ that lists every other file by its SHA-256, under one Ed25519 signature. An
 application adds packages to a catalog, and Concordia says of each one it
 refuses why.
 
-So far it seals packages, verifies them into a catalog, loads the user's local
-packages and the application's in-memory ones, reads them again on request,
-plans the load order of the enabled ones, with provided names and
-incompatibilities, starts their plugins through Proteus and chains their hooks,
-words each issue as a sentence, saves the user's profile with its overrides,
-proposes a changed one under which everything enabled loads and computes patched
+It seals packages, verifies them into a catalog, plans the load order of the
+packages the user enabled, proposes a changed profile when that does not hold,
+starts their plugins through Proteus, chains their hooks and computes patched
 data with its history.
 
 Linux only, with GCC or Clang.
@@ -43,6 +40,17 @@ second command again: it says why the package was rejected.
 
 ## Using it
 
+`examples/c_application.c` is a whole application: it seals packages, takes a
+proposal, starts two plugins, reads the patched data, records a tweak and
+overrides a clash. `examples/c_magic_plugin.c` owns a hook point, reads a value
+and serves the application; `examples/c_fire_plugin.c` hooks it. The tests run
+it.
+
+The application creates the Echo and Proteus runtimes and the loader, and
+destroys them after `concordia_session_stop`. To call into a plugin, require its
+interface on the loader, as optional, before the session starts, and bind it on
+`concordia_session_plugin_get` afterwards.
+
 ```c
 ConcordiaTrust    trust   = {&signer, 1U, FALSE};
 ConcordiaCatalog *catalog = concordia_catalog_create(&arena);
@@ -62,6 +70,10 @@ NexusError *created  = concordia_package_local_create(&directory, "com.me.tweaks
 NexusError *added    = concordia_catalog_local_add(catalog, &local_packages);
 NexusError *reloaded = concordia_catalog_package_reload(catalog, "com.me.tweaks");
 ```
+
+A new local package requires nothing, so only the bytes of its identifier order
+it against mods it has no tie to; `COK_ORDER_AFTER` puts it after one. Its
+changes go in `patches/local.json`, through `concordia_patch_append`.
 
 An application's base data goes in with `concordia_catalog_memory_add`, from a
 manifest and a patch file it holds in memory.
@@ -125,7 +137,8 @@ NexusError *stopped = concordia_session_stop(session);
 
 A plugin that fails is an issue in `concordia_session_issues_get` and the rest
 load. A plugin that requires `concordia.values` reads patched values through it
-once every plugin has started, and gets NULL while it loads. Stopping the session
+once every plugin has started, and gets NULL while it loads. A number's `real` is
+always set; its `integer` only when it is written without fraction or exponent. Stopping the session
 withdraws `concordia.values` and `concordia.hooks` from the loader, so unload
 first any plugin of your own that requires one of them.
 
