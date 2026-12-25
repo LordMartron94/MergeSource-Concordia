@@ -71,8 +71,9 @@ NexusError *added    = concordia_catalog_local_add(catalog, &local_packages);
 NexusError *reloaded = concordia_catalog_package_reload(catalog, "com.me.tweaks");
 ```
 
-A new local package requires nothing, so only the bytes of its identifier order
-it against mods it has no tie to; `COK_ORDER_AFTER` puts it after one. Its
+Local packages are ordered like any other. A new one requires nothing, so only
+the bytes of its identifier order it against mods it has no tie to;
+`COK_ORDER_AFTER` puts it after one. Its
 changes go in `patches/local.json`, through `concordia_patch_append`.
 
 An application's base data goes in with `concordia_catalog_memory_add`, from a
@@ -89,14 +90,24 @@ const ConcordiaPlan *plan = concordia_plan_compute(&arena, catalog, &profile);
 
 `plan->order` holds catalog indices, first to load first, and `plan->issues`
 says why each other enabled package was left out. Of two packages that clash, the
-one enabled later is left out, until an enabled package resolves the clash. A
-provided name must not be a package's identifier: the plan warns when that
-package is installed and not enabled.
+one enabled later is left out, until an enabled package resolves the clash; a
+package that lost one comes back when what it lost to is left out after all. A
+provided name must not be a package's identifier: its provider is left out when
+that package is installed, unless both are enabled and the package was enabled
+later.
+
+A name that several packages provide may be exclusive: a provider says so, or
+any package lists it under `exclusive` without providing it. An application
+declares its own names that way in the manifest it gives
+`concordia_catalog_memory_add`. The user picks the provider, and a chosen one
+that cannot load is not replaced by another.
 `concordia_plan_packages_example` takes the arguments of the listing example,
 then the identifiers to enable.
 
 A user can override an issue. It is then still reported, with `is_overridden`,
-and `concordia_profile_write` and `_read` keep the choice:
+and `concordia_profile_write` and `_read` keep the choice. An application that
+forbids an override leaves it out of the profile it passes on. Every forced
+order in effect is reported too:
 
 ```c
 ConcordiaOverride override;
@@ -143,8 +154,9 @@ package was verified with, so a file changed since it was added fails to load
 until the package is reloaded. A plugin that requires `concordia.values` reads patched values through it
 once every plugin has started, and gets NULL while it loads. A number's `real` is
 always set; its `integer` only when it is written without fraction or exponent. Stopping the session
-withdraws `concordia.values` and `concordia.hooks` from the loader, so unload
-first any plugin of your own that requires one of them.
+withdraws `concordia.values` and `concordia.hooks` from the loader. A plugin of
+your own that still holds one gets NULL or FALSE through it, for as long as the
+catalog's arena lives.
 
 A plugin extends another through `concordia.hooks`. The owner lists a hook point
 under `declares` in its manifest and declares it, with its own function, while it
@@ -160,7 +172,8 @@ If the process dies
 while a plugin starts, `concordia_journal_read` names it on the next run. A
 package with a binary is sealed with `concordia_seal`, which records what the
 binary declares; the binary must record the package's identifier and version.
-`concordia.h` describes the package format and every function.
+`concordia.h` describes the package format and every function. What Concordia
+itself refuses comes back as a `GLOBAL_CONCORDIA_LIBRARY_*` error.
 
 ## Patched data
 
@@ -178,7 +191,7 @@ NexusError          *error  = concordia_patch_append(&patch_file, COP_MULTIPLY, 
 The session may be NULL. A patch that does not apply is skipped and listed in
 `concordia_data_issues_get`, as is a field that two packages set.
 `concordia_patch_append` records a change in a local package, which applies once
-the package is reloaded.
+the package is reloaded; it refuses a file of a sealed package.
 
 ## Dependencies and build
 

@@ -44,7 +44,7 @@ _Avoid_: Registry, repository
 The user's choices: which packages are enabled, at which version, and the overrides.
 
 **Override**:
-A choice in a profile against what the packages declare, such as an ignored version range or a forced order. No override silences a trust or interface check.
+A choice in a profile against what the packages declare, such as an ignored version range or a forced order. Each one in effect is reported. No override silences a trust or interface check.
 _Avoid_: Exception, suppression
 
 **Plan**:
@@ -55,7 +55,7 @@ A changed profile under which every enabled package loads, with the list of what
 _Avoid_: Fix, solution
 
 **Provided name**:
-A name that packages offer, which another may require in place of one of them. An exclusive name takes one provider.
+A name that packages offer, which another may require in place of one of them. An exclusive name takes one provider; a provider or any other package may call it exclusive. No provided name is a package's identifier.
 _Avoid_: Virtual package, capability
 
 **Incompatibility**:

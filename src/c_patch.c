@@ -157,15 +157,18 @@ Summary: refuses a patch file of a sealed package: of the nearest directory
 */
 static NexusError *c_patch_package_check(NexusDataArena *arena, const NexusPath *patch_file) {
   const NexusJson *manifest = NULL;
-  NexusPath        directory;
-  NexusPath        above;
-  NexusPath        inside;
   NexusError      *error;
-  byte            *bytes     = NULL;
-  uint_large       size      = 0U;
-  boolean          is_listed = FALSE;
-  boolean          is_signed = FALSE;
-  boolean          is_found  = FALSE;
+
+  NexusPath directory;
+  NexusPath above;
+  NexusPath inside;
+
+  byte      *bytes = NULL;
+  uint_large size  = 0U;
+
+  boolean is_listed = FALSE;
+  boolean is_signed = FALSE;
+  boolean is_found  = FALSE;
 
   error = nexus_filesystem_path_resolve(patch_file, &directory);
 

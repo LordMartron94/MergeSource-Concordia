@@ -487,13 +487,13 @@ static CProposalReason c_proposal_clash_create(const CProposal *proposal, const 
   ConcordiaIssue  issue;
   ConcordiaIssue *held;
 
-  reason                = c_proposal_reason_create(proposal, CIK_INCOMPATIBLE, is_later ? first : second, is_later ? second : first, detail);
-  issue                 = reason.issues[0];
+  reason                        = c_proposal_reason_create(proposal, CIK_INCOMPATIBLE, is_later ? first : second, is_later ? second : first, detail);
+  issue                         = reason.issues[0];
   issue.incompatibility         = incompatibility;
   issue.incompatibility_version = version;
-  held                  = (ConcordiaIssue *)nexus_data_arena_allocate(proposal->arena, NEXUS_SIZEOF(*held));
-  *held                 = issue;
-  reason.issues         = held;
+  held                          = (ConcordiaIssue *)nexus_data_arena_allocate(proposal->arena, NEXUS_SIZEOF(*held));
+  *held                         = issue;
+  reason.issues                 = held;
 
   return reason;
 }
@@ -781,10 +781,10 @@ static void c_proposal_change_add(CProposal *proposal, ConcordiaChangeKind kind,
   change.kind          = kind;
   change.override_kind = COK_IGNORE_INCOMPATIBILITY;
   change.subject       = subject;
-  change.from       = before;
-  change.to         = after;
-  proposal->changes = (ConcordiaChange *)nexus_data_arena_array_append(proposal->arena, proposal->changes, &proposal->change_count,
-                                                                       &proposal->change_capacity, &change, NEXUS_SIZEOF(change));
+  change.from          = before;
+  change.to            = after;
+  proposal->changes    = (ConcordiaChange *)nexus_data_arena_array_append(proposal->arena, proposal->changes, &proposal->change_count,
+                                                                          &proposal->change_capacity, &change, NEXUS_SIZEOF(change));
 }
 
 /*

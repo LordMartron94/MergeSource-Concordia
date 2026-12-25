@@ -177,6 +177,7 @@ const char *concordia_issue_format(NexusDataArena *arena, const ConcordiaIssue *
   if (!nexus_strings_string_ends_with(nexus_strings_string_builder_string_get(&builder), C_ISSUE_END)) {
     c_issue_append_check(nexus_strings_string_builder_append(&builder, C_ISSUE_END));
   }
+
   sentence = nexus_data_arena_text_copy(arena, nexus_strings_string_builder_string_get(&builder), nexus_strings_string_builder_length_get(&builder));
   nexus_strings_string_builder_destroy(&builder);
 

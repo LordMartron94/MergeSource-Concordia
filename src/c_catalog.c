@@ -381,4 +381,6 @@ ConcordiaIssues concordia_catalog_issues_get(const ConcordiaCatalog *catalog) {
   return issues;
 }
 
-NexusDataArena *c_catalog_arena_get(const ConcordiaCatalog *catalog) { return catalog->arena; }
+NexusDataArena *c_catalog_arena_get(const ConcordiaCatalog *catalog) {
+  return catalog->arena;
+}

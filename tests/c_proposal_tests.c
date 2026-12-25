@@ -346,7 +346,8 @@ static void c_test_providers(const NexusPath *root, NexusDataArena *arena) {
   C_TEST_PROPOSE("shared_name", test, "proposed\nenable p to 1.0.0");
 
   C_TEST_CASE(test, packages, three);
-  C_TEST_PROPOSE("two_providers", test, "impossible\nPackage q was left out because it is incompatible with p (ui): only one package may provide ui.");
+  C_TEST_PROPOSE("two_providers", test,
+                 "impossible\nPackage q was left out because it is incompatible with p (ui): only one package may provide ui.");
   test.allowed = CONCORDIA_PROPOSE_DISABLE;
   C_TEST_PROPOSE("one_disabled", test, "proposed\ndisable q from 1.0.0");
   test.overrides      = chosen;

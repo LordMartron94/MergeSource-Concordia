@@ -242,7 +242,8 @@ Summary: concordia_catalog_local_add adds the user's own unsealed packages:
   each subdirectory, without a signature or hashes.
 Description:
   As concordia_catalog_directory_add, but concordia.sig and "files" are not
-  read. A local package holds data only: one whose manifest names a binary is
+  read. A local package is ordered like any other; COK_ORDER_AFTER puts it after
+  one it has no tie to. A local package holds data only: one whose manifest names a binary is
   refused, as are a malformed manifest, a missing patch file, a link and a
   special file.
 Errors:
@@ -361,7 +362,7 @@ typedef struct ConcordiaIssue {
   const char        *other;      /* may be NULL */
   const char *const *candidates; /* CIK_PROVIDER_UNCHOSEN: every provider */
   uint32             candidate_count;
-  const char        *incompatibility; /* may be NULL */
+  const char        *incompatibility;         /* may be NULL */
   const char        *incompatibility_version; /* the version of it that holds; NULL for a provided name */
   const char        *resolved_by;             /* the package that resolved it, or NULL */
   const char        *detail;                  /* reason or constraint, human readable */
@@ -396,7 +397,11 @@ extern const char *concordia_issue_format(NexusDataArena *arena, const Concordia
 /* PROFILE                                                                      */
 /* ---------------------------------------------------------------------------- */
 
-/* The user's choices are plain data: a zeroed profile is valid and empty. */
+/*
+The user's choices are plain data: a zeroed profile is valid and empty. There is
+no call that forbids an override: an application that forbids one leaves it out
+of the profile it passes on.
+*/
 
 /*
 Summary: ConcordiaReference names one enabled package.
@@ -578,11 +583,12 @@ Description:
   be met and no longer orders the two, which is a CIK_CYCLE with is_overridden.
   A forced order that runs against a longer chain of requirements, or against
   another forced order, is a cycle.
-Returns: the plan. Its issues are the catalog's, then what is missing or at a
-  wrong version, then clashes and unchosen providers as they are settled, then
-  incompatibilities that left nothing out, warnings and resolved ones, then
-  cycles and what was left out because of another; those give the package whose
-  own problem is the root in cause.
+Returns: the plan. Its issues are the catalog's, then what is missing, not
+  installed or at a wrong version, then clashes and unchosen providers as they
+  are settled, then cycles and what was left out because of another, which give
+  the package whose own problem is the root in cause, then overridden cycles,
+  forced orders, and incompatibilities that left nothing out: warnings, resolved
+  and ignored ones.
 Ownership: the plan lives in arena; strings in it are also the catalog's, which
   must outlive it.
 Errors: a NULL argument asserts.
@@ -704,7 +710,8 @@ Description:
   safe while the catalog's arena lives: field_get and point_get give NULL,
   hook_add FALSE and point_declare does nothing. For that each start takes a
   little of that arena that stays taken. The withdrawal is by name, so it also
-  takes the offers of another session on the same loader.
+  takes the offers of another
+  session on the same loader: run one at a time, which is not checked.
   Two packages that replace one hook point are a session issue,
   CIK_HOOK_REPLACED_TWICE, a warning.
   A requirement that a forced order runs against starts later than what requires

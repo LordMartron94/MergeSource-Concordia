@@ -49,7 +49,7 @@ typedef struct CPlanWaiver {
 
 /* Two packages that cannot both load. */
 typedef struct CPlanClash {
-  uint32      loser; /* the node count when there is none */
+  uint32      loser;           /* the node count when there is none */
   uint32      other;           /* the node count for a package that is not enabled */
   const char *name;            /* that package's identifier, then */
   const char *incompatibility; /* may be NULL */
@@ -1014,8 +1014,9 @@ static CPlanClash c_plan_clash_find(const CPlan *plan, const boolean *is_loadabl
   CPlanClash found;
   uint32     i;
 
-  clash.loser  = plan->node_count;
-  found.record = NULL;
+  nexus_memory_bytes_clear(&clash, NEXUS_SIZEOF(clash));
+  nexus_memory_bytes_clear(&found, NEXUS_SIZEOF(found));
+  clash.loser = plan->node_count;
 
   for (i = 0U; i < plan->record_count; i++) {
     const CPlanRecord *record   = &plan->records[i];
@@ -1117,10 +1118,10 @@ static void c_plan_clash_report(CPlan *plan, const CPlanClash *clash, boolean is
 static void c_plan_hold_add(CPlan *plan, uint32 loser, uint32 party) {
   CPlanHold hold;
 
-  hold.loser  = loser;
-  hold.party  = party;
-  plan->holds = (CPlanHold *)nexus_data_arena_array_append(plan->scratch, plan->holds, &plan->hold_count, &plan->hold_capacity, &hold,
-                                                           NEXUS_SIZEOF(hold));
+  hold.loser = loser;
+  hold.party = party;
+  plan->holds =
+      (CPlanHold *)nexus_data_arena_array_append(plan->scratch, plan->holds, &plan->hold_count, &plan->hold_capacity, &hold, NEXUS_SIZEOF(hold));
 }
 
 /* Summary: keeps who the loser of a settled clash lost to, of those that loaded then. */
@@ -1193,6 +1194,8 @@ static uint32 c_plan_return(CPlan *plan, const boolean *is_loadable, boolean *ha
 static void c_plan_warnings_report(CPlan *plan, const boolean *is_loadable) {
   CPlanClash clash;
   uint32     i;
+
+  nexus_memory_bytes_clear(&clash, NEXUS_SIZEOF(clash));
 
   for (i = 0U; i < plan->record_count; i++) {
     const CPlanRecord *record = &plan->records[i];
@@ -1343,8 +1346,8 @@ const ConcordiaPlan *concordia_plan_compute(NexusDataArena *arena, const Concord
     roots[i]          = planning.node_count;
   }
 
-  is_loadable = (boolean *)nexus_data_arena_allocate(&scratch, (uint_large)planning.node_count * NEXUS_SIZEOF(boolean));
-  is_cyclic   = (boolean *)nexus_data_arena_allocate(&scratch, (uint_large)planning.node_count * NEXUS_SIZEOF(boolean));
+  is_loadable  = (boolean *)nexus_data_arena_allocate(&scratch, (uint_large)planning.node_count * NEXUS_SIZEOF(boolean));
+  is_cyclic    = (boolean *)nexus_data_arena_allocate(&scratch, (uint_large)planning.node_count * NEXUS_SIZEOF(boolean));
   has_returned = (boolean *)nexus_data_arena_allocate(&scratch, (uint_large)planning.node_count * NEXUS_SIZEOF(boolean));
   nexus_memory_bytes_clear(has_returned, (uint_large)planning.node_count * NEXUS_SIZEOF(boolean));
   c_plan_cycles_mark(&planning, is_cyclic);
@@ -1357,13 +1360,13 @@ const ConcordiaPlan *concordia_plan_compute(NexusDataArena *arena, const Concord
 
     uint32 blocked_node;
     uint32 blocker;
-    uint32 returned;
+    uint32 revived;
 
     c_plan_loadable_compute(&planning, is_unavailable, is_cyclic, is_loadable);
-    returned = c_plan_return(&planning, is_loadable, has_returned);
+    revived = c_plan_return(&planning, is_loadable, has_returned);
 
-    if (returned < planning.node_count) {
-      is_unavailable[returned] = FALSE;
+    if (revived < planning.node_count) {
+      is_unavailable[revived] = FALSE;
 
       /* What a forced order left out may load again with it: those are looked at anew. */
       for (i = 0U; i < planning.node_count; i++) {

@@ -325,16 +325,16 @@ Summary: a package that lost a clash loads after all when the one it lost to is
   left out later, once, and what lost the same way in turn follows.
 */
 static void c_test_returns(const NexusPath *root, NexusDataArena *arena) {
-  static const CTestPackage       record[]   = {{"k", "1.0.0", C_TEST_CLASH("kr", "1.0.0", "breaks", "k", "r")},
-                                                {"l", "1.0.0", C_TEST_CLASH("wl", "1.0.0", "breaks", "w", "l")},
-                                                {"r", "1.0.0", ""},
-                                                {"w", "1.0.0", "\"requires\":[{\"id\":\"r\"}]"}};
-  static const ConcordiaReference four[]     = {{"w", NULL}, {"k", NULL}, {"l", NULL}, {"r", NULL}};
+  static const CTestPackage       record[]    = {{"k", "1.0.0", C_TEST_CLASH("kr", "1.0.0", "breaks", "k", "r")},
+                                                 {"l", "1.0.0", C_TEST_CLASH("wl", "1.0.0", "breaks", "w", "l")},
+                                                 {"r", "1.0.0", ""},
+                                                 {"w", "1.0.0", "\"requires\":[{\"id\":\"r\"}]"}};
+  static const ConcordiaReference four[]      = {{"w", NULL}, {"k", NULL}, {"l", NULL}, {"r", NULL}};
   static const CTestPackage       exclusive[] = {{"k", "1.0.0", C_TEST_CLASH("kr", "1.0.0", "breaks", "k", "r")},
                                                  {"r", "1.0.0", ""},
                                                  {"y", "1.0.0", "\"requires\":[{\"id\":\"r\"}],\"provides\":[{\"name\":\"ui\",\"exclusive\":true}]"},
                                                  {"z", "1.0.0", "\"provides\":[{\"name\":\"ui\"}]"}};
-  static const ConcordiaReference rivals[]   = {{"y", NULL}, {"k", NULL}, {"z", NULL}, {"r", NULL}};
+  static const ConcordiaReference rivals[]    = {{"y", NULL}, {"k", NULL}, {"z", NULL}, {"r", NULL}};
 
   C_TEST_PLAN("returned_party", record, four,
               "k@1.0.0 l@1.0.0"
@@ -366,11 +366,10 @@ static void c_test_exclusive(const NexusPath *root, NexusDataArena *arena) {
                                                {"y", "1.0.0", "\"requires\":[{\"id\":\"gone\"}],\"provides\":[{\"name\":\"ui\",\"exclusive\":true}]"},
                                                {"z", "1.0.0", "\"provides\":[{\"name\":\"ui\"}]"}};
   static const ConcordiaReference three[]   = {{"a", NULL}, {"y", NULL}, {"z", NULL}};
-  static const CTestPackage       lost[]    = {
-      {"a", "1.0.0", "\"requires\":[{\"id\":\"ui\"}]"},
-      {"x", "1.0.0", C_TEST_CLASH("xy", "1.0.0", "breaks", "x", "y")},
-      {"y", "1.0.0", "\"provides\":[{\"name\":\"ui\",\"exclusive\":true}]"},
-      {"z", "1.0.0", "\"provides\":[{\"name\":\"ui\"}]"}};
+  static const CTestPackage       lost[]    = {{"a", "1.0.0", "\"requires\":[{\"id\":\"ui\"}]"},
+                                               {"x", "1.0.0", C_TEST_CLASH("xy", "1.0.0", "breaks", "x", "y")},
+                                               {"y", "1.0.0", "\"provides\":[{\"name\":\"ui\",\"exclusive\":true}]"},
+                                               {"z", "1.0.0", "\"provides\":[{\"name\":\"ui\"}]"}};
   static const ConcordiaReference four[]    = {{"a", NULL}, {"x", NULL}, {"y", NULL}, {"z", NULL}};
   static const CTestPackage       used[]    = {{"a", "1.0.0", "\"uses\":[{\"id\":\"ui\"}]"},
                                                {"y", "1.0.0", "\"provides\":[{\"name\":\"ui\",\"exclusive\":true}]"},
@@ -402,7 +401,8 @@ static void c_test_exclusive(const NexusPath *root, NexusDataArena *arena) {
                          "\nPackage y was left out because it is incompatible with x (xy): r."
                          "\nPackage z was left out because it is incompatible with y (ui): only one package may provide ui."
                          "\nPackage a was left out because y was left out.");
-  C_TEST_PLAN("used_exclusive", used, three, "y@1.0.0 a@1.0.0\nPackage z was left out because it is incompatible with y (ui): only one package may provide ui.");
+  C_TEST_PLAN("used_exclusive", used, three,
+              "y@1.0.0 a@1.0.0\nPackage z was left out because it is incompatible with y (ui): only one package may provide ui.");
 }
 
 /*
@@ -410,19 +410,21 @@ Summary: a package that provides nothing under a name may call it exclusive, as
   the application's own package from memory does.
 */
 static void c_test_declared_exclusive(const NexusPath *root, NexusDataArena *arena) {
-  static const ConcordiaTrust     trust    = {NULL, 0U, TRUE};
-  static const CTestPackage       rivals[] = {{"a", "1.0.0", "\"requires\":[{\"id\":\"ui\"}]"},
-                                              {"y", "1.0.0", "\"provides\":[{\"name\":\"ui\"}]"},
-                                              {"z", "1.0.0", "\"provides\":[{\"name\":\"ui\"}]"}};
-  static const char *const        base     = "{\"concordia\":1,\"id\":\"app\",\"name\":\"App\",\"version\":\"1.0.0\",\"exclusive\":[\"ui\"]}";
-  static const char *const        names[]  = {"app", "a", "y", "z"};
-  ConcordiaCatalog               *catalog  = concordia_catalog_create(arena);
-  ConcordiaOverride               chosen   = {COK_CHOOSE_PROVIDER, "ui", "z"};
-  ConcordiaProfile                profile;
-  NexusPath                       directory = c_test_path(root, "declared");
-  NexusPath                       package_path;
-  const char                     *described;
-  uint32                          i;
+  static const ConcordiaTrust trust    = {NULL, 0U, TRUE};
+  static const CTestPackage   rivals[] = {{"a", "1.0.0", "\"requires\":[{\"id\":\"ui\"}]"},
+                                          {"y", "1.0.0", "\"provides\":[{\"name\":\"ui\"}]"},
+                                          {"z", "1.0.0", "\"provides\":[{\"name\":\"ui\"}]"}};
+
+  static const char *const base    = "{\"concordia\":1,\"id\":\"app\",\"name\":\"App\",\"version\":\"1.0.0\",\"exclusive\":[\"ui\"]}";
+  static const char *const names[] = {"app", "a", "y", "z"};
+
+  ConcordiaCatalog *catalog = concordia_catalog_create(arena);
+  ConcordiaOverride chosen  = {COK_CHOOSE_PROVIDER, "ui", "z"};
+  ConcordiaProfile  profile;
+  NexusPath         directory = c_test_path(root, "declared");
+  NexusPath         package_path;
+  const char       *described;
+  uint32            i;
 
   NEXUS_PROGRAM_CHECK(nexus_filesystem_directory_create(&directory));
   NEXUS_PROGRAM_CHECK(concordia_catalog_memory_add(catalog, base, NULL));
@@ -524,13 +526,13 @@ static void c_test_name_taken(const NexusPath *root, NexusDataArena *arena) {
   static const ConcordiaReference named[]    = {{"a", NULL}, {"ui", NULL}, {"p", NULL}};
   static const ConcordiaReference provider[] = {{"a", NULL}, {"p", NULL}, {"ui", NULL}};
   static const ConcordiaReference disabled[] = {{"a", NULL}, {"p", NULL}};
-  static const CTestPackage       broken[]   = {{"p", "1.0.0", "\"provides\":[{\"name\":\"ui\"}]"},
-                                                {"ui", "1.0.0", "\"requires\":[{\"id\":\"gone\"}]"}};
+  static const CTestPackage broken[] = {{"p", "1.0.0", "\"provides\":[{\"name\":\"ui\"}]"}, {"ui", "1.0.0", "\"requires\":[{\"id\":\"gone\"}]"}};
   static const ConcordiaReference provider_after[] = {{"ui", NULL}, {"p", NULL}};
-  static const CTestPackage       itself[]   = {{"a", "1.0.0", "\"provides\":[{\"name\":\"a\"}]"}};
-  static const ConcordiaReference only_a[]   = {{"a", NULL}};
+  static const CTestPackage       itself[]         = {{"a", "1.0.0", "\"provides\":[{\"name\":\"a\"}]"}};
+  static const ConcordiaReference only_a[]         = {{"a", NULL}};
 
-  C_TEST_PLAN("provider_later", taken, named, "ui@1.0.0 a@1.0.0\nPackage p was left out because it is incompatible with ui: ui is both a package and a provided name.");
+  C_TEST_PLAN("provider_later", taken, named,
+              "ui@1.0.0 a@1.0.0\nPackage p was left out because it is incompatible with ui: ui is both a package and a provided name.");
   C_TEST_PLAN("package_later", taken, provider,
               "p@1.0.0"
               "\nPackage ui was left out because it is incompatible with p: ui is both a package and a provided name."
@@ -637,12 +639,18 @@ static void c_test_forced_order(const NexusPath *root, NexusDataArena *arena) {
   static const ConcordiaOverride  nothing[] = {{COK_ORDER_AFTER, "a", "a"}, {COK_ORDER_AFTER, "a", "ghost"}, {COK_ORDER_AFTER, "ghost", "a"}};
 
 #define C_TEST_WAIVED(order, package, cycle) order "\nPackage " package " is part of a dependency cycle, which the profile overrides: " cycle "."
-  C_TEST_PLAN_OVERRIDDEN("forced_loose", loose, both, a_after, "b@1.0.0 a@1.0.0" "\nPackage a is forced to load after b by the profile.");
+  C_TEST_PLAN_OVERRIDDEN("forced_loose", loose, both, a_after,
+                         "b@1.0.0 a@1.0.0"
+                         "\nPackage a is forced to load after b by the profile.");
   C_TEST_PLAN_OVERRIDDEN("forced_absent", loose, both, nothing, "a@1.0.0 b@1.0.0");
-  C_TEST_PLAN_OVERRIDDEN("forced_needed", needed, both, a_after, C_TEST_WAIVED("b@1.0.0 a@1.0.0", "b", "a, b, a") "\nPackage a is forced to load after b by the profile.");
-  C_TEST_PLAN_OVERRIDDEN("forced_mutual", mutual, both, a_after, C_TEST_WAIVED("b@1.0.0 a@1.0.0", "b", "a, b, a") "\nPackage a is forced to load after b by the profile.");
-  C_TEST_PLAN_OVERRIDDEN("forced_other", mutual, both, b_after, C_TEST_WAIVED("a@1.0.0 b@1.0.0", "a", "b, a, b") "\nPackage b is forced to load after a by the profile.");
-  C_TEST_PLAN_OVERRIDDEN("forced_long", chained, three, a_c, C_TEST_WAIVED("c@1.0.0 b@1.0.0 a@1.0.0", "c", "a, c, a") "\nPackage a is forced to load after c by the profile.");
+  C_TEST_PLAN_OVERRIDDEN("forced_needed", needed, both, a_after,
+                         C_TEST_WAIVED("b@1.0.0 a@1.0.0", "b", "a, b, a") "\nPackage a is forced to load after b by the profile.");
+  C_TEST_PLAN_OVERRIDDEN("forced_mutual", mutual, both, a_after,
+                         C_TEST_WAIVED("b@1.0.0 a@1.0.0", "b", "a, b, a") "\nPackage a is forced to load after b by the profile.");
+  C_TEST_PLAN_OVERRIDDEN("forced_other", mutual, both, b_after,
+                         C_TEST_WAIVED("a@1.0.0 b@1.0.0", "a", "b, a, b") "\nPackage b is forced to load after a by the profile.");
+  C_TEST_PLAN_OVERRIDDEN("forced_long", chained, three, a_c,
+                         C_TEST_WAIVED("c@1.0.0 b@1.0.0 a@1.0.0", "c", "a, c, a") "\nPackage a is forced to load after c by the profile.");
   C_TEST_PLAN_OVERRIDDEN("forced_broken", broken, three, a_after,
                          "\nPackage a requires gone, which is missing."
                          "\nPackage b was left out because a was left out."
@@ -651,7 +659,8 @@ static void c_test_forced_order(const NexusPath *root, NexusDataArena *arena) {
                          "\nPackage c requires gone, which is missing."
                          "\nPackage a was left out because b was left out, starting with c."
                          "\nPackage b was left out because a was left out, starting with c.");
-  C_TEST_PLAN_OVERRIDDEN("forced_name", named, both, b_after, C_TEST_WAIVED("a@1.0.0 b@1.0.0", "a", "b, a, b") "\nPackage b is forced to load after a by the profile.");
+  C_TEST_PLAN_OVERRIDDEN("forced_name", named, both, b_after,
+                         C_TEST_WAIVED("a@1.0.0 b@1.0.0", "a", "b, a, b") "\nPackage b is forced to load after a by the profile.");
   C_TEST_PLAN_OVERRIDDEN("forced_unmet", unmet, both, b_after,
                          "\nPackage b requires gone, which is missing."
                          "\nPackage a was left out because b was left out.");
@@ -723,7 +732,8 @@ static void c_test_silenced(const NexusPath *root, NexusDataArena *arena) {
        2U,
        CIK_CYCLE,
        "a",
-       "a@1.0.0 b@1.0.0\nPackage a is part of a dependency cycle, which the profile overrides: b, a, b.\nPackage b is forced to load after a by the profile."},
+       "a@1.0.0 b@1.0.0\nPackage a is part of a dependency cycle, which the profile overrides: b, a, b.\nPackage b is forced to load after a by the "
+       "profile."},
       {"long_cycle",
        {{"a", "1.0.0", "\"requires\":[{\"id\":\"b\"}]"},
         {"b", "1.0.0", "\"requires\":[{\"id\":\"c\"}]"},
@@ -731,7 +741,8 @@ static void c_test_silenced(const NexusPath *root, NexusDataArena *arena) {
        3U,
        CIK_CYCLE,
        "b",
-       "b@1.0.0 a@1.0.0 c@1.0.0\nPackage b is part of a dependency cycle, which the profile overrides: c, b, c.\nPackage c is forced to load after b by the profile."},
+       "b@1.0.0 a@1.0.0 c@1.0.0\nPackage b is part of a dependency cycle, which the profile overrides: c, b, c.\nPackage c is forced to load after b "
+       "by the profile."},
       {"off_the_cycle",
        {{"a", "1.0.0", "\"requires\":[{\"id\":\"b\"}]"},
         {"b", "1.0.0", "\"requires\":[{\"id\":\"a\"},{\"id\":\"c\"}]"},

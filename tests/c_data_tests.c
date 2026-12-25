@@ -374,7 +374,8 @@ static void c_test_append_refused(const NexusPath *root, NexusDataArena *arena) 
                  GLOBAL_CONCORDIA_LIBRARY_REFUSED_PATCH);
   C_TEST_REQUIRE(concordia_patch_append(&file, COP_ADD_RECORD, "weapon", "sword", NULL, c_test_json(arena, "1"))->code ==
                  GLOBAL_CONCORDIA_LIBRARY_REFUSED_PATCH);
-  C_TEST_REQUIRE(concordia_patch_append(&file, COP_SET, "", "sword", "damage", c_test_json(arena, "1"))->code == GLOBAL_CONCORDIA_LIBRARY_REFUSED_PATCH);
+  C_TEST_REQUIRE(concordia_patch_append(&file, COP_SET, "", "sword", "damage", c_test_json(arena, "1"))->code ==
+                 GLOBAL_CONCORDIA_LIBRARY_REFUSED_PATCH);
   c_test_file_expect(&file, "[]", __LINE__);
 
   c_test_file_write(root, "refused.json", "{}");
@@ -395,14 +396,12 @@ static void c_test_append_sealed(const NexusPath *root) {
   c_test_file_write(&package, "patches/more/deep.json", "[]");
   c_test_manifest_write(&package, "sealed", "N", "1.0.0", "\"patches\":[\"patches/more/deep.json\"]");
   NEXUS_PROGRAM_CHECK(concordia_package_seal(NULL, &package, c_test_seed));
-  C_TEST_REQUIRE(concordia_patch_append(&nested, COP_REMOVE_RECORD, "weapon", "sword", NULL, NULL)->code ==
-                 GLOBAL_CONCORDIA_LIBRARY_SEALED_PACKAGE);
+  C_TEST_REQUIRE(concordia_patch_append(&nested, COP_REMOVE_RECORD, "weapon", "sword", NULL, NULL)->code == GLOBAL_CONCORDIA_LIBRARY_SEALED_PACKAGE);
   c_test_file_expect(&nested, "[]", __LINE__);
 
   c_test_file_write(root, "listed/p.json", "[]");
   c_test_file_write(root, "listed/concordia.json", "{\"files\":{}}");
-  C_TEST_REQUIRE(concordia_patch_append(&listed, COP_REMOVE_RECORD, "weapon", "sword", NULL, NULL)->code ==
-                 GLOBAL_CONCORDIA_LIBRARY_SEALED_PACKAGE);
+  C_TEST_REQUIRE(concordia_patch_append(&listed, COP_REMOVE_RECORD, "weapon", "sword", NULL, NULL)->code == GLOBAL_CONCORDIA_LIBRARY_SEALED_PACKAGE);
 }
 
 int main(void) {

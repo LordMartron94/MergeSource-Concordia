@@ -16,11 +16,13 @@ cause.
 static const char *const c_test_candidates[] = {"one", "two", "three"};
 
 static const CTestSentence c_test_sentences[] = {
-    {{CIK_REJECTED_MANIFEST, FALSE, FALSE, "a", NULL, NULL, 0U, NULL, NULL, NULL, "\"x\" is missing", NULL}, "Package a was rejected: \"x\" is missing."},
+    {{CIK_REJECTED_MANIFEST, FALSE, FALSE, "a", NULL, NULL, 0U, NULL, NULL, NULL, "\"x\" is missing", NULL},
+     "Package a was rejected: \"x\" is missing."},
     {{CIK_UNTRUSTED, FALSE, FALSE, "a", NULL, NULL, 0U, NULL, NULL, NULL, "it is not signed", NULL}, "Package a is not trusted: it is not signed."},
     {{CIK_DUPLICATE, FALSE, FALSE, "a", NULL, NULL, 0U, NULL, NULL, NULL, "version 1.0.0 is there twice", NULL},
      "Package a was not added a second time: version 1.0.0 is there twice."},
-    {{CIK_MISSING_REQUIREMENT, FALSE, FALSE, "a", "b", NULL, 0U, NULL, NULL, NULL, "^1.0.0", NULL}, "Package a requires b, which is missing: ^1.0.0."},
+    {{CIK_MISSING_REQUIREMENT, FALSE, FALSE, "a", "b", NULL, 0U, NULL, NULL, NULL, "^1.0.0", NULL},
+     "Package a requires b, which is missing: ^1.0.0."},
     {{CIK_NOT_INSTALLED, FALSE, FALSE, "a", NULL, NULL, 0U, NULL, NULL, NULL, "it is not installed", NULL},
      "Package a is enabled and missing: it is not installed."},
     {{CIK_WRONG_VERSION, FALSE, FALSE, "a", "b", NULL, 0U, NULL, NULL, NULL, "^1.0.0", NULL}, "Package a requires another version of b: ^1.0.0."},
@@ -39,7 +41,8 @@ static const CTestSentence c_test_sentences[] = {
      "Package a gives a version range for ui, but a provided name takes none, and the profile overrides that."},
     {{CIK_INCOMPATIBLE, TRUE, TRUE, "a", "b", NULL, 0U, "a.clash", NULL, "c", NULL, NULL},
      "Package a is incompatible with b (a.clash), resolved by c, which the profile overrides."},
-    {{CIK_INCOMPATIBLE, FALSE, FALSE, "a", NULL, NULL, 0U, NULL, NULL, NULL, NULL, NULL}, "Package a was left out because it is incompatible with another package."},
+    {{CIK_INCOMPATIBLE, FALSE, FALSE, "a", NULL, NULL, 0U, NULL, NULL, NULL, NULL, NULL},
+     "Package a was left out because it is incompatible with another package."},
     {{CIK_PROVIDER_UNCHOSEN, FALSE, FALSE, "a", "ui", c_test_candidates, 3U, NULL, NULL, NULL, NULL, NULL},
      "Package a requires ui, and no provider is chosen among one, two, three."},
     {{CIK_FIELD_SET_TWICE, TRUE, FALSE, "b", "a", NULL, 0U, NULL, NULL, NULL, "weapon sword damage", NULL},
@@ -52,7 +55,8 @@ static const CTestSentence c_test_sentences[] = {
      "Package a was left out because b was left out, starting with c."},
     {{CIK_REQUIREMENT_LEFT_OUT, FALSE, FALSE, "a", "b", NULL, 0U, NULL, NULL, NULL, NULL, "b"}, "Package a was left out because b was left out."},
     {{CIK_REQUIREMENT_LEFT_OUT, FALSE, FALSE, "a", NULL, NULL, 0U, NULL, NULL, NULL, NULL, "c"}, "Package a was left out because c was left out."},
-    {{CIK_LOAD_FAILED, FALSE, FALSE, "a", NULL, NULL, 0U, NULL, NULL, NULL, "it refused to start", NULL}, "Package a failed to load: it refused to start."},
+    {{CIK_LOAD_FAILED, FALSE, FALSE, "a", NULL, NULL, 0U, NULL, NULL, NULL, "it refused to start", NULL},
+     "Package a failed to load: it refused to start."},
     {{CIK_HOOK_REFUSED, TRUE, FALSE, "a", "combat.damage", NULL, 0U, NULL, NULL, NULL, "no such point is declared", NULL},
      "Package a has a hook that was not added, on combat.damage: no such point is declared."},
     {{CIK_FORCED_ORDER, TRUE, TRUE, "a", "b", NULL, 0U, NULL, NULL, NULL, NULL, NULL}, "Package a is forced to load after b by the profile."}};
