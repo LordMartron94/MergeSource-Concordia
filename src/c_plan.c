@@ -236,12 +236,18 @@ static uint32 c_plan_provider_find(const CPlan *plan, const char *name, uint32 f
   return i;
 }
 
-/* Summary: TRUE when an enabled provider says that name is exclusive. */
+/* Summary: TRUE when an enabled provider, or any enabled package's "exclusive", says that name is exclusive. */
 static boolean c_plan_exclusive_check(const CPlan *plan, const char *name) {
   uint32 i;
 
   for (i = c_plan_provider_find(plan, name, 0U); i < plan->node_count; i = c_plan_provider_find(plan, name, i + 1U)) {
     if (c_manifest_provision_is_exclusive(c_manifest_provision_find(plan->nodes[i].package, name))) {
+      return TRUE;
+    }
+  }
+
+  for (i = 0U; i < plan->node_count; i++) {
+    if (plan->nodes[i].package != NULL && c_manifest_exclusive_check(plan->nodes[i].package, name)) {
       return TRUE;
     }
   }

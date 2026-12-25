@@ -39,6 +39,7 @@ Manifest:
     "uses":     [ {"id": "bob.ui", "version": "^2.0.0"} ],
     "after": ["carol.tweaks"], "before": [],
     "provides": [ {"name": "inventory-ui", "exclusive": true} ],
+    "exclusive": ["minimap-ui"],
     "incompatibilities": [ {"id": "alice.magic.spell-slots", "version": "1.0.0",
         "severity": "breaks",
         "parties": [ {"id": "alice.magic", "version": "*"},
@@ -55,7 +56,10 @@ Manifest:
 optional; an unknown member rejects the file. "id" has at most 127 bytes.
 "version" is three numbers, each at most 65535. "severity" is "breaks" or
 "warns", and an incompatibility needs all five of its members and parties of two
-or more different identifiers. "binary" is
+or more different identifiers. "exclusive" names provided names that only one
+package may provide, without providing them: any package may carry it, and an
+application does so in the manifest of its own package from memory. It holds
+while that package is enabled, as a provider's "exclusive" does. "binary" is
 absent from a content-only package. "uses" orders a package after another if
 it is present. A "version" in "requires", "uses", "resolves" and "parties" is a
 version range, and left out it accepts any: "*"; "^x.y.z", at least that version
@@ -524,8 +528,9 @@ Description:
   An incompatibility, at the newest version an enabled package declares, holds
   when every party would load at a version it names.
   A "breaks" one then leaves out the party enabled last, unless a package that
-  loads "resolves" it and COK_IGNORE_RESOLVER does not switch that off. A name a
-  provider calls "exclusive" is such an incompatibility among its providers, with
+  loads "resolves" it and COK_IGNORE_RESOLVER does not switch that off. A name
+  that an enabled package calls "exclusive", as its provider or by the
+  manifest's own member, is such an incompatibility among its providers, with
   the name as its identifier and any range resolving it: the one chosen with
   COK_CHOOSE_PROVIDER is kept, else the one enabled first. Without that choice,
   what requires the name is left out too. An enabled provider that was chosen

@@ -406,6 +406,56 @@ static void c_test_exclusive(const NexusPath *root, NexusDataArena *arena) {
 }
 
 /*
+Summary: a package that provides nothing under a name may call it exclusive, as
+  the application's own package from memory does.
+*/
+static void c_test_declared_exclusive(const NexusPath *root, NexusDataArena *arena) {
+  static const ConcordiaTrust     trust    = {NULL, 0U, TRUE};
+  static const CTestPackage       rivals[] = {{"a", "1.0.0", "\"requires\":[{\"id\":\"ui\"}]"},
+                                              {"y", "1.0.0", "\"provides\":[{\"name\":\"ui\"}]"},
+                                              {"z", "1.0.0", "\"provides\":[{\"name\":\"ui\"}]"}};
+  static const char *const        base     = "{\"concordia\":1,\"id\":\"app\",\"name\":\"App\",\"version\":\"1.0.0\",\"exclusive\":[\"ui\"]}";
+  static const char *const        names[]  = {"app", "a", "y", "z"};
+  ConcordiaCatalog               *catalog  = concordia_catalog_create(arena);
+  ConcordiaOverride               chosen   = {COK_CHOOSE_PROVIDER, "ui", "z"};
+  ConcordiaProfile                profile;
+  NexusPath                       directory = c_test_path(root, "declared");
+  NexusPath                       package_path;
+  const char                     *described;
+  uint32                          i;
+
+  NEXUS_PROGRAM_CHECK(nexus_filesystem_directory_create(&directory));
+  NEXUS_PROGRAM_CHECK(concordia_catalog_memory_add(catalog, base, NULL));
+
+  for (i = 0U; i < C_TEST_COUNT(rivals); i++) {
+    package_path = c_test_members_write(&directory, &rivals[i]);
+    NEXUS_PROGRAM_CHECK(concordia_catalog_package_add(catalog, &package_path, &trust));
+  }
+
+  nexus_memory_bytes_clear(&profile, NEXUS_SIZEOF(profile));
+
+  for (i = 0U; i < C_TEST_COUNT(names); i++) {
+    concordia_profile_enable(arena, &profile, names[i], NULL);
+  }
+
+  described = c_test_plan_describe(arena, catalog, concordia_plan_compute(arena, catalog, &profile));
+
+  if (!nexus_strings_string_equals(described, "app@1.0.0 y@1.0.0"
+                                              "\nPackage a requires ui, and no provider is chosen among y, z."
+                                              "\nPackage z was left out because it is incompatible with y (ui): only one package may provide ui.")) {
+    c_test_failure_report(__FILE__, __LINE__, described);
+  }
+
+  concordia_profile_override_add(arena, &profile, &chosen);
+  described = c_test_plan_describe(arena, catalog, concordia_plan_compute(arena, catalog, &profile));
+
+  if (!nexus_strings_string_equals(described, "app@1.0.0 z@1.0.0 a@1.0.0"
+                                              "\nPackage y was left out because it is incompatible with z (ui): only one package may provide ui.")) {
+    c_test_failure_report(__FILE__, __LINE__, described);
+  }
+}
+
+/*
 Summary: a forced order that runs against one provider of a name among several:
   what then loads is still held against the clashes, and nothing loads whose
   name no package that loads provides.
@@ -1197,6 +1247,7 @@ int main(void) {
   c_test_resolved(&root, &arena);
   c_test_exclusive(&root, &arena);
   c_test_returns(&root, &arena);
+  c_test_declared_exclusive(&root, &arena);
   c_test_ignored_version(&root, &arena);
   c_test_ignored_incompatibility(&root, &arena);
   c_test_forced_order(&root, &arena);

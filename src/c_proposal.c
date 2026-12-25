@@ -647,6 +647,45 @@ static void c_proposal_provision_add(CProposal *proposal, uint32 item, const Nex
   }
 }
 
+/*
+Summary: what one name of an item's "exclusive" rules out: with that item, two
+  providers of it under different identifiers.
+*/
+static void c_proposal_declaration_add(CProposal *proposal, uint32 item, const char *name) {
+  CProposalSet lifting;
+  CProposalSet providers;
+  OrdoItems    when[3];
+  uint32       i;
+  uint32       at;
+
+  nexus_memory_bytes_clear(&lifting, NEXUS_SIZEOF(lifting));
+
+  if (c_proposal_ignore_add(proposal, &lifting, COK_IGNORE_INCOMPATIBILITY, name, NULL, NULL)) {
+    return;
+  }
+
+  c_proposal_resolvers_add(proposal, &lifting, name, NULL);
+  providers = c_proposal_providers_collect(proposal, name);
+  when[0]   = c_proposal_one(proposal, item);
+
+  for (i = 0U; i < providers.count; i++) {
+    for (at = i + 1U; at < providers.count; at++) {
+      const char *first  = proposal->items[providers.items[i]].identifier;
+      const char *second = proposal->items[providers.items[at]].identifier;
+
+      if (nexus_strings_string_equals(first, second)) {
+        continue;
+      }
+
+      when[1] = c_proposal_one(proposal, providers.items[i]);
+      when[2] = c_proposal_one(proposal, providers.items[at]);
+      (void)c_proposal_constraint_add(
+          proposal, when, 3U, &lifting,
+          c_proposal_clash_create(proposal, first, second, name, NULL, nexus_data_arena_string_format(proposal->arena, C_FAULT_EXCLUSIVE, name)));
+    }
+  }
+}
+
 static void c_proposal_provisions_add(CProposal *proposal) {
   const NexusJson *entries;
   uint32           i;
@@ -657,6 +696,12 @@ static void c_proposal_provisions_add(CProposal *proposal) {
 
     for (at = 0U; entries != NULL && at < entries->count; at++) {
       c_proposal_provision_add(proposal, i, entries->items[at]);
+    }
+
+    entries = nexus_json_member_get(proposal->items[i].package->manifest, C_MEMBER_EXCLUSIVE);
+
+    for (at = 0U; entries != NULL && at < entries->count; at++) {
+      c_proposal_declaration_add(proposal, i, entries->items[at]->text);
     }
   }
 }
@@ -791,13 +836,20 @@ static void c_proposal_provider_choose(CProposal *proposal, ConcordiaProfile *pr
   uint32            supplier = c_proposal_supplier_find(proposal, name, chosen);
   const char       *before   = NULL;
   ConcordiaOverride override;
+  boolean           is_exclusive;
   uint32            i;
 
   if (supplier == proposal->item_count) {
     return;
   }
 
-  if (!c_manifest_provision_is_exclusive(c_manifest_provision_find(proposal->items[supplier].package, name))) {
+  is_exclusive = c_manifest_provision_is_exclusive(c_manifest_provision_find(proposal->items[supplier].package, name));
+
+  for (i = 0U; !is_exclusive && i < proposal->item_count; i++) {
+    is_exclusive = chosen[i] && c_manifest_exclusive_check(proposal->items[i].package, name);
+  }
+
+  if (!is_exclusive) {
     return;
   }
 

@@ -43,6 +43,7 @@ static const CMember c_manifest_members[] = {{C_MEMBER_FORMAT, CMK_FORMAT, TRUE,
                                              {C_MEMBER_AFTER, CMK_STRINGS, FALSE, NULL},
                                              {C_MEMBER_BEFORE, CMK_STRINGS, FALSE, NULL},
                                              {C_MEMBER_PROVIDES, CMK_OBJECTS, FALSE, c_provision_members},
+                                             {C_MEMBER_EXCLUSIVE, CMK_STRINGS, FALSE, NULL},
                                              {C_MEMBER_INCOMPATIBILITIES, CMK_OBJECTS, FALSE, c_incompatibility_members},
                                              {C_MEMBER_RESOLVES, CMK_OBJECTS, FALSE, c_reference_members},
                                              {C_MEMBER_PATCHES, CMK_STRINGS, FALSE, NULL},
@@ -282,4 +283,17 @@ const NexusJson *c_manifest_provision_find(const ConcordiaPackage *package, cons
   }
 
   return NULL;
+}
+
+boolean c_manifest_exclusive_check(const ConcordiaPackage *package, const char *name) {
+  const NexusJson *names = nexus_json_member_get(package->manifest, C_MEMBER_EXCLUSIVE);
+  uint32           i;
+
+  for (i = 0U; names != NULL && i < names->count; i++) {
+    if (nexus_strings_string_equals(names->items[i]->text, name)) {
+      return TRUE;
+    }
+  }
+
+  return FALSE;
 }

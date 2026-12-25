@@ -354,6 +354,22 @@ static void c_test_providers(const NexusPath *root, NexusDataArena *arena) {
   C_TEST_PROPOSE("chosen_kept", test, "proposed\ndisable p from 1.0.0");
 }
 
+/* Summary: a name that a package providing nothing calls exclusive has one provider too, and a chosen one. */
+static void c_test_declared_exclusive(const NexusPath *root, NexusDataArena *arena) {
+  static const CTestPackage       packages[] = {{"a", "1.0.0", "\"requires\":[{\"id\":\"ui\"}]"},
+                                                {"d", "1.0.0", "\"exclusive\":[\"ui\"]"},
+                                                {"p", "1.0.0", "\"provides\":[{\"name\":\"ui\"}]"},
+                                                {"q", "1.0.0", "\"provides\":[{\"name\":\"ui\"}]"}};
+  static const ConcordiaReference enabled[]  = {{"a", NULL}, {"d", NULL}};
+  static const ConcordiaReference every[]    = {{"d", NULL}, {"p", NULL}, {"q", NULL}};
+  CTestCase                       test;
+
+  C_TEST_CASE(test, packages, enabled);
+  C_TEST_PROPOSE("declared_provider", test, "proposed\nenable p to 1.0.0\nprovider ui to p");
+  C_TEST_CASE(test, packages, every);
+  C_TEST_PROPOSE("declared_two", test, "impossible\nPackage q was left out because it is incompatible with p (ui): only one package may provide ui.");
+}
+
 /* Summary: a package and a provided name of one spelling cannot both load. */
 static void c_test_name_taken(const NexusPath *root, NexusDataArena *arena) {
   static const CTestPackage       packages[] = {{"a", "1.0.0", "\"provides\":[{\"name\":\"b\"}]"}, {"b", "1.0.0", ""}};
@@ -705,6 +721,7 @@ int main(void) {
   c_test_incompatible(&root, &arena);
   c_test_ignored_version(&root, &arena);
   c_test_providers(&root, &arena);
+  c_test_declared_exclusive(&root, &arena);
   c_test_name_taken(&root, &arena);
   c_test_cycles(&root, &arena);
   c_test_random_sets(&root, &arena);
