@@ -903,6 +903,8 @@ extern const ConcordiaStep *concordia_data_history_get(const ConcordiaData *data
 Summary: concordia_patch_append appends one operation to a patch file of a local
   package.
 Description:
+  Only a local package is appended to: a file below a sealed package, one with a
+  concordia.sig or "files", is refused.
   The file is rewritten, without the layout it had: first beside itself, under
   its name with ".tmp", which then takes its place. It takes effect once the
   package is reloaded.
@@ -915,7 +917,7 @@ Errors:
   that the operation does not take, or lacks, assert. Returns
   CONCORDIA_LIBRARY_REFUSED_PATCH for a file that is a JSON value but no array
   and for an empty name or a value the operation cannot have, Nexus's error for
-  a file that is not JSON, and an OS error for I/O. The file
+  a file that is not JSON, CONCORDIA_LIBRARY_SEALED_PACKAGE for a sealed one, and an OS error for I/O. The file
   is then as it was.
 */
 extern NEXUS_NODISCARD NexusError *concordia_patch_append(const NexusPath *patch_file, ConcordiaOperation operation, const char *type,

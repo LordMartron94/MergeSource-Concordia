@@ -383,6 +383,28 @@ static void c_test_append_refused(const NexusPath *root, NexusDataArena *arena) 
   C_TEST_REQUIRE(concordia_patch_append(&missing, COP_REMOVE_RECORD, "weapon", "sword", NULL, NULL)->code != GLOBAL_NEXUS_ERROR_SUCCESS);
 }
 
+/*
+Summary: a patch file of a package that is sealed, signed or listing its files,
+  is refused and left as it was, at any depth below the package.
+*/
+static void c_test_append_sealed(const NexusPath *root) {
+  NexusPath package = c_test_path(root, "sealed");
+  NexusPath nested  = c_test_path(&package, "patches/more/deep.json");
+  NexusPath listed  = c_test_path(root, "listed/p.json");
+
+  c_test_file_write(&package, "patches/more/deep.json", "[]");
+  c_test_manifest_write(&package, "sealed", "N", "1.0.0", "\"patches\":[\"patches/more/deep.json\"]");
+  NEXUS_PROGRAM_CHECK(concordia_package_seal(NULL, &package, c_test_seed));
+  C_TEST_REQUIRE(concordia_patch_append(&nested, COP_REMOVE_RECORD, "weapon", "sword", NULL, NULL)->code ==
+                 GLOBAL_CONCORDIA_LIBRARY_SEALED_PACKAGE);
+  c_test_file_expect(&nested, "[]", __LINE__);
+
+  c_test_file_write(root, "listed/p.json", "[]");
+  c_test_file_write(root, "listed/concordia.json", "{\"files\":{}}");
+  C_TEST_REQUIRE(concordia_patch_append(&listed, COP_REMOVE_RECORD, "weapon", "sword", NULL, NULL)->code ==
+                 GLOBAL_CONCORDIA_LIBRARY_SEALED_PACKAGE);
+}
+
 int main(void) {
   NexusDataArena arena;
   NexusPath      root;
@@ -399,6 +421,7 @@ int main(void) {
   c_test_invalid_files(&arena);
   c_test_append(&root, &arena);
   c_test_append_refused(&root, &arena);
+  c_test_append_sealed(&root);
 
   NEXUS_PROGRAM_CHECK(nexus_filesystem_directory_delete(&root, TRUE));
   nexus_data_arena_release(&arena);

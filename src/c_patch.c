@@ -11,6 +11,7 @@
 #define C_FAULT_NOT_RECORD "the \"value\" of a record is not an object"
 #define C_FAULT_NOT_NUMBER "the \"value\" is not a number"
 #define C_FAULT_NOT_ARRAY  "not an array of operations"
+#define C_FAULT_SEALED     "its package is sealed, and only a local package is appended to"
 
 /* The members of one operation. */
 #define C_MEMBER_OPERATION "op"
@@ -150,6 +151,77 @@ static NexusError *c_patch_entries_write(const NexusJson *entries, const CPatchO
 }
 
 /*
+Summary: refuses a patch file of a sealed package: of the nearest directory
+  above it that has a concordia.json, one with a concordia.sig or whose manifest
+  lists "files".
+*/
+static NexusError *c_patch_package_check(NexusDataArena *arena, const NexusPath *patch_file) {
+  const NexusJson *manifest = NULL;
+  NexusPath        directory;
+  NexusPath        above;
+  NexusPath        inside;
+  NexusError      *error;
+  byte            *bytes     = NULL;
+  uint_large       size      = 0U;
+  boolean          is_listed = FALSE;
+  boolean          is_signed = FALSE;
+  boolean          is_found  = FALSE;
+
+  error = nexus_filesystem_path_resolve(patch_file, &directory);
+
+  if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
+    return error;
+  }
+
+  for (;;) {
+    above = nexus_filesystem_path_parent(&directory);
+
+    if (above.path_length == directory.path_length) {
+      return NEXUS_PROGRAM_ERROR_SUCCESS();
+    }
+
+    directory = above;
+    inside    = directory;
+    nexus_filesystem_path_join(&inside, C_MANIFEST_FILE);
+    error = nexus_filesystem_path_exists(&inside, &is_found, FALSE);
+
+    if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
+      return error;
+    }
+
+    if (is_found) {
+      break;
+    }
+  }
+
+  error = nexus_filesystem_bytes_read_allocated(&inside, &bytes, &size);
+
+  if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
+    return error;
+  }
+
+  /* A manifest that does not read lists nothing. */
+  if (nexus_json_parse(arena, (const char *)bytes, size, &manifest)->code == GLOBAL_NEXUS_ERROR_SUCCESS) {
+    is_listed = nexus_json_member_get(manifest, C_MEMBER_FILES) != NULL;
+  }
+
+  nexus_memory_deallocate(bytes);
+  inside = directory;
+  nexus_filesystem_path_join(&inside, C_SIGNATURE_FILE);
+  error = nexus_filesystem_path_exists(&inside, &is_signed, FALSE);
+
+  if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
+    return error;
+  }
+
+  if (is_listed || is_signed) {
+    return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_CONCORDIA_LIBRARY_SEALED_PACKAGE, C_REFUSAL, patch_file->buffer, C_FAULT_SEALED);
+  }
+
+  return NEXUS_PROGRAM_ERROR_SUCCESS();
+}
+
+/*
 Summary: builds the patch file with the operation at its end, and refuses it
   when the file is no array or the operation is none that could apply.
 */
@@ -221,7 +293,11 @@ NexusError *concordia_patch_append(const NexusPath *patch_file, ConcordiaOperati
 
   nexus_data_arena_initialize(&arena);
   builder = nexus_strings_string_builder_create_growable(0U);
-  error   = c_patch_file_build(&arena, patch_file, &appended, &builder);
+  error   = c_patch_package_check(&arena, patch_file);
+
+  if (error->code == GLOBAL_NEXUS_ERROR_SUCCESS) {
+    error = c_patch_file_build(&arena, patch_file, &appended, &builder);
+  }
 
   /* The write replaces the file whole, so a run that dies meanwhile leaves it as it was. */
   if (error->code == GLOBAL_NEXUS_ERROR_SUCCESS) {
