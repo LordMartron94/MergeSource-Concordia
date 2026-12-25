@@ -121,6 +121,7 @@ static void c_session_point_declare(void *context, const char *point, ConcordiaF
 
   declared.name     = nexus_data_arena_text_copy(&session->arena, point, nexus_strings_string_length_get(point));
   declared.original = original;
+  declared.entry    = session->starting;
   c_hooks_point_add(&session->arena, &session->hooks, &declared);
 }
 
@@ -585,6 +586,9 @@ static NexusError *c_session_entry_fail(ConcordiaSession *session, uint32 number
   issue.detail  = detail;
   c_session_issue_add(session, &issue);
   entry->cause = entry->package->identifier;
+
+  /* Its points and hooks are code of the image that is about to be released. */
+  c_hooks_forget(&session->hooks, number);
 
   if (entry->plugin != NULL) {
     error = proteus_plugin_loader_plugin_destroy(session->loader, entry->plugin);

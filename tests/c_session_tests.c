@@ -781,6 +781,38 @@ static void c_test_hook_replacement(const CTestHost *host, const NexusPath *root
   c_test_run_destroy(&run);
 }
 
+/* Summary: a plugin that fails to start leaves no point and no hook behind. */
+static void c_test_hook_failure(const CTestHost *host, const NexusPath *root) {
+  NexusPath         directory = c_test_path(root, "hook-failed");
+  ConcordiaSession *session;
+  ConcordiaIssues   issues;
+  CTestRun          run;
+
+  c_test_run_create(host, &run, NULL);
+  c_test_run_package(host, &run, &directory, "owner", C_TEST_PLUGIN_OWNER, C_TEST_DECLARES);
+  c_test_run_package(host, &run, &directory, "broken", C_TEST_PLUGIN_BROKEN, C_TEST_REPLACES_OF("owner"));
+  c_test_run_package(host, &run, &directory, "replacer", C_TEST_PLUGIN_REPLACER, C_TEST_REPLACES_OF("owner"));
+  c_test_run_package(host, &run, &directory, "second", C_TEST_PLUGIN_SECOND, C_TEST_HOOKS_OF("owner"));
+  session = c_test_run_start(&run, NULL);
+  issues  = concordia_session_issues_get(session);
+  C_TEST_REQUIRE(issues.count == 1U);
+  c_test_issue_expect(issues, 0U, CIK_LOAD_FAILED, "broken", NULL, NULL, __LINE__);
+  C_TEST_REQUIRE(c_test_run_damage(&run, session, "owner") == 43);
+  c_test_succeed(concordia_session_stop(session));
+  c_test_run_destroy(&run);
+
+  directory = c_test_path(root, "owner-failed");
+  c_test_run_create(host, &run, NULL);
+  c_test_run_package(host, &run, &directory, "fallen", C_TEST_PLUGIN_FALLEN, C_TEST_DECLARES);
+  c_test_run_package(host, &run, &directory, "owner", C_TEST_PLUGIN_OWNER, C_TEST_DECLARES);
+  c_test_run_package(host, &run, &directory, "first", C_TEST_PLUGIN_FIRST, C_TEST_HOOKS_OF("owner"));
+  session = c_test_run_start(&run, NULL);
+  C_TEST_REQUIRE(concordia_session_issues_get(session).count == 1U);
+  C_TEST_REQUIRE(c_test_run_damage(&run, session, "owner") == 12);
+  c_test_succeed(concordia_session_stop(session));
+  c_test_run_destroy(&run);
+}
+
 /* How a manifest or the moment keeps a point or a hook from being taken. */
 typedef struct CTestUnlisted {
   const char *scenario;
@@ -963,6 +995,7 @@ int main(int argc, char **argv) {
   c_test_hook_unlisted(&host, &root);
   c_test_hook_taken(&host, &root);
   c_test_hook_replacement(&host, &root);
+  c_test_hook_failure(&host, &root);
   c_test_mismatches(&host, &root);
   c_test_hash_trust(&host, &root);
   c_test_journal(&host, &root);

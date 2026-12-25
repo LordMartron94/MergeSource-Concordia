@@ -87,6 +87,8 @@ if(BUILD_TESTING)
     concordia_add_test_plugin(second 3 C_PLUGIN_HOOKS)
     concordia_add_test_plugin(replacer 4 C_PLUGIN_HOOKS C_PLUGIN_REPLACES)
     concordia_add_test_plugin(usurper 5 C_PLUGIN_HOOKS C_PLUGIN_REPLACES)
+    concordia_add_test_plugin(broken 6 C_PLUGIN_HOOKS C_PLUGIN_REPLACES C_PLUGIN_FAILS)
+    concordia_add_test_plugin(fallen 8 C_PLUGIN_OWNS C_PLUGIN_FAILS)
 
     # The plugins' constructors call into the test program.
     set_target_properties(concordia_session_tests PROPERTIES ENABLE_EXPORTS ON)

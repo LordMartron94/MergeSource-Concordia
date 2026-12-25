@@ -40,6 +40,24 @@ void c_hooks_link(const CHooks *hooks) {
   }
 }
 
+void c_hooks_forget(CHooks *hooks, uint32 entry) {
+  for (;;) {
+    if (hooks->count == 0U || hooks->items[hooks->count - 1U].entry < entry) {
+      break;
+    }
+
+    hooks->count--;
+  }
+
+  for (;;) {
+    if (hooks->point_count == 0U || hooks->points[hooks->point_count - 1U].entry < entry) {
+      break;
+    }
+
+    hooks->point_count--;
+  }
+}
+
 ConcordiaFunction *c_hooks_head_get(const CHooks *hooks, const char *name) {
   const CHookPoint *point = c_hooks_point_find(hooks, name);
   uint32            i;

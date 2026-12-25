@@ -209,6 +209,7 @@ extern const char *c_patch_operation_read(NexusDataArena *arena, const NexusJson
 typedef struct CHookPoint {
   const char        *name;
   ConcordiaFunction *original;
+  uint32             entry; /* of the plan, whose plugin declared it */
 } CHookPoint;
 
 /* A hook on a declared point. */
@@ -246,6 +247,12 @@ extern void c_hooks_link(const CHooks *hooks);
 
 /* Summary: the head of a point's chain, the last hook added or else the original; NULL for an undeclared point. */
 extern ConcordiaFunction *c_hooks_head_get(const CHooks *hooks, const char *name);
+
+/*
+Summary: drops what entry number and later ones added. Entries arrive in plan
+  order and leave in reverse, so these are the last.
+*/
+extern void c_hooks_forget(CHooks *hooks, uint32 entry);
 
 /* ---- SESSION ---- */
 
