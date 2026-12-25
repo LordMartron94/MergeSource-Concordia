@@ -54,7 +54,8 @@ Manifest:
 "concordia", "id", "name" and "version" are required and every other member is
 optional; an unknown member rejects the file. "id" has at most 127 bytes.
 "version" is three numbers, each at most 65535. "severity" is "breaks" or
-"warns", and an incompatibility needs all five of its members. "binary" is
+"warns", and an incompatibility needs all five of its members and parties of two
+or more different identifiers. "binary" is
 absent from a content-only package. "uses" orders a package after another if
 it is present. A "version" in "requires", "uses", "resolves" and "parties" is a
 version range, and left out it accepts any: "*"; "^x.y.z", at least that version
@@ -305,8 +306,9 @@ typedef enum ConcordiaIssueKind {
   CIK_HOOK_REPLACED_TWICE,
   CIK_REQUIREMENT_LEFT_OUT,
   CIK_LOAD_FAILED,
-  CIK_HOOK_REFUSED,      /* a warning: the package loaded, without one of its hooks */
-  CIK_HOOK_POINT_REFUSED /* a warning: the package loaded, without one of its hook points */
+  CIK_HOOK_REFUSED,       /* a warning: the package loaded, without one of its hooks */
+  CIK_HOOK_POINT_REFUSED, /* a warning: the package loaded, without one of its hook points */
+  CIK_NOT_INSTALLED       /* the profile enables a package or version that the catalog has not */
 } ConcordiaIssueKind;
 
 /*
@@ -316,8 +318,7 @@ Description:
   none. other is the second package or the name concerned: the requirement, the
   provided name, or the earlier of two packages that set a field or replace a
   hook point, of which package is the later. A CIK_HOOK_REFUSED and a
-  CIK_HOOK_POINT_REFUSED have in other the hook point. A CIK_MISSING_REQUIREMENT
-  with no other means that package is enabled and not installed. A CIK_CYCLE has
+  CIK_HOOK_POINT_REFUSED have in other the hook point. A CIK_CYCLE has
   in other what package requires on the cycle, or NULL when forcing an order
   cannot take it out.
   is_overridden says that the profile overrode the problem, so it left nothing
@@ -515,8 +516,8 @@ Description:
   one identifier in the profile the first holds.
   A requirement or use that names no enabled package is met by the enabled
   packages that "provide" the name; with a version range it is at a wrong version.
-  An incompatibility of two packages or more, at the newest version an enabled
-  package declares, holds when every party would load at a version it names.
+  An incompatibility, at the newest version an enabled package declares, holds
+  when every party would load at a version it names.
   A "breaks" one then leaves out the party enabled last, unless a package that
   loads "resolves" it and COK_IGNORE_RESOLVER does not switch that off. A name a
   provider calls "exclusive" is such an incompatibility among its providers, with

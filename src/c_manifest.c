@@ -12,6 +12,7 @@
 #define C_FAULT_LEAVES     "the path \"%s\" leaves the package directory"
 #define C_FAULT_FORMAT     "the format number \"concordia\" is not 1"
 #define C_FAULT_NOT_OBJECT "concordia.json is not an object"
+#define C_FAULT_PARTIES    "the incompatibility \"%s\" needs parties of two or more different identifiers"
 
 #define C_IDENTIFIER_LENGTH_MAX PROTEUS_PLUGIN_IDENTIFIER_LENGTH_MAX
 #define C_SEVERITY_WARNS        "warns"
@@ -206,12 +207,41 @@ const char *c_manifest_form_check(NexusDataArena *arena, const NexusJson *object
   return NULL;
 }
 
+/* Summary: names the first incompatibility of a checked manifest that has one party only, or NULL. */
+static const char *c_manifest_parties_check(NexusDataArena *arena, const NexusJson *manifest) {
+  const NexusJson *entries = nexus_json_member_get(manifest, C_MEMBER_INCOMPATIBILITIES);
+  const NexusJson *parties;
+  uint32           i;
+  uint32           at;
+
+  for (i = 0U; entries != NULL && i < entries->count; i++) {
+    parties = nexus_json_member_get(entries->items[i], C_MEMBER_PARTIES);
+
+    for (at = 1U; at < parties->count; at++) {
+      if (!nexus_strings_string_equals(nexus_json_member_text_get(parties->items[at], C_MEMBER_ID),
+                                       nexus_json_member_text_get(parties->items[0], C_MEMBER_ID))) {
+        break;
+      }
+    }
+
+    if (at >= parties->count) {
+      return nexus_data_arena_string_format(arena, C_FAULT_PARTIES, nexus_json_member_text_get(entries->items[i], C_MEMBER_ID));
+    }
+  }
+
+  return NULL;
+}
+
 const char *c_manifest_check(NexusDataArena *arena, const NexusJson *manifest) {
+  const char *fault;
+
   if (manifest->kind != NJK_OBJECT) {
     return C_FAULT_NOT_OBJECT;
   }
 
-  return c_manifest_form_check(arena, manifest, c_manifest_members);
+  fault = c_manifest_form_check(arena, manifest, c_manifest_members);
+
+  return fault != NULL ? fault : c_manifest_parties_check(arena, manifest);
 }
 
 const char *c_manifest_references_check(NexusDataArena *arena, const NexusJson *manifest, const char *const *files, uint32 file_count) {

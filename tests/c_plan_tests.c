@@ -109,6 +109,8 @@ static void c_test_missing(const NexusPath *root, NexusDataArena *arena) {
   static const ConcordiaReference only_a[]   = {{"a", NULL}};
   static const CTestPackage       disabled[] = {{"a", "1.0.0", "\"requires\":[{\"id\":\"b\"}]"}, {"b", "1.0.0", ""}};
   static const ConcordiaReference absent[]   = {{"ghost", NULL}, {"a", "9.0.0"}};
+  ConcordiaProfile                uninstalled;
+  const ConcordiaPlan            *plan;
 
   C_TEST_PLAN("chain", chain, chained,
               "\nPackage a requires b, which is missing."
@@ -119,6 +121,11 @@ static void c_test_missing(const NexusPath *root, NexusDataArena *arena) {
   C_TEST_PLAN("absent", ranged, absent,
               "\nPackage a is enabled and missing: version 9.0.0 is not installed."
               "\nPackage ghost is enabled and missing: it is not installed.");
+
+  nexus_memory_bytes_clear(&uninstalled, NEXUS_SIZEOF(uninstalled));
+  concordia_profile_enable(arena, &uninstalled, "ghost", NULL);
+  plan = concordia_plan_compute(arena, concordia_catalog_create(arena), &uninstalled);
+  C_TEST_REQUIRE(plan->issues.count == 1U && plan->issues.items[0].kind == CIK_NOT_INSTALLED);
 }
 
 /* Summary: a requirement at another version leaves the package out; a used one only warns. */

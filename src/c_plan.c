@@ -338,7 +338,7 @@ static boolean c_plan_node_link(CPlan *plan, uint32 number) {
 
   if (node->package == NULL) {
     detail = node->version == NULL ? C_FAULT_NOT_INSTALLED : nexus_data_arena_string_format(plan->arena, C_PLAN_VERSION_MISSING, node->version);
-    c_plan_issue_report(plan, CIK_MISSING_REQUIREMENT, FALSE, node->identifier, NULL, detail);
+    c_plan_issue_report(plan, CIK_NOT_INSTALLED, FALSE, node->identifier, NULL, detail);
 
     return FALSE;
   }
@@ -752,9 +752,9 @@ static void c_plan_records_collect(CPlan *plan) {
 }
 
 /*
-Summary: TRUE when every party of a record loads at a version it names and they
-  are two packages or more. out_latest is then the party enabled last and
-  out_earliest the one enabled first.
+Summary: TRUE when every party of a record loads at a version it names.
+  out_latest is then the party enabled last and out_earliest the one enabled
+  first.
 */
 static boolean c_plan_record_check(const CPlan *plan, const CPlanRecord *record, const boolean *is_loadable, uint32 *out_latest,
                                    uint32 *out_earliest) {
@@ -782,7 +782,7 @@ static boolean c_plan_record_check(const CPlan *plan, const CPlanRecord *record,
   *out_latest   = latest;
   *out_earliest = earliest;
 
-  return latest != earliest;
+  return TRUE;
 }
 
 boolean c_plan_ignored_check(const ConcordiaProfile *profile, const char *incompatibility, const NexusSemanticVersion *version) {

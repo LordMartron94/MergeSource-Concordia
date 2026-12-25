@@ -75,13 +75,10 @@ const char *concordia_issue_format(NexusDataArena *arena, const ConcordiaIssue *
     c_issue_append_check(nexus_strings_string_builder_append(&builder, C_ISSUE_DUPLICATE));
     break;
   case CIK_MISSING_REQUIREMENT:
-    /* With no other package, the missing one is what the profile enables. */
-    if (issue->other == NULL) {
-      c_issue_append_check(nexus_strings_string_builder_append(&builder, C_ISSUE_ABSENT));
-    } else {
-      c_issue_append_check(nexus_strings_string_builder_append_formatted(&builder, C_ISSUE_MISSING, other));
-    }
-
+    c_issue_append_check(nexus_strings_string_builder_append_formatted(&builder, C_ISSUE_MISSING, other));
+    break;
+  case CIK_NOT_INSTALLED:
+    c_issue_append_check(nexus_strings_string_builder_append(&builder, C_ISSUE_ABSENT));
     break;
   case CIK_WRONG_VERSION:
     sentence = C_ISSUE_VERSION;
@@ -205,6 +202,7 @@ boolean concordia_issue_override_get(const ConcordiaIssue *issue, ConcordiaOverr
   case CIK_LOAD_FAILED:
   case CIK_HOOK_REFUSED:
   case CIK_HOOK_POINT_REFUSED:
+  case CIK_NOT_INSTALLED:
     return FALSE;
   default:
     NEXUS_PROGRAM_PANIC("unknown ConcordiaIssueKind %u", (uint32)issue->kind);

@@ -20,7 +20,7 @@ static const CTestSentence c_test_sentences[] = {
     {{CIK_DUPLICATE, FALSE, FALSE, "a", NULL, NULL, 0U, NULL, NULL, "version 1.0.0 is there twice", NULL},
      "Package a was not added a second time: version 1.0.0 is there twice."},
     {{CIK_MISSING_REQUIREMENT, FALSE, FALSE, "a", "b", NULL, 0U, NULL, NULL, "^1.0.0", NULL}, "Package a requires b, which is missing: ^1.0.0."},
-    {{CIK_MISSING_REQUIREMENT, FALSE, FALSE, "a", NULL, NULL, 0U, NULL, NULL, "it is not installed", NULL},
+    {{CIK_NOT_INSTALLED, FALSE, FALSE, "a", NULL, NULL, 0U, NULL, NULL, "it is not installed", NULL},
      "Package a is enabled and missing: it is not installed."},
     {{CIK_WRONG_VERSION, FALSE, FALSE, "a", "b", NULL, 0U, NULL, NULL, "^1.0.0", NULL}, "Package a requires another version of b: ^1.0.0."},
     {{CIK_WRONG_VERSION, TRUE, FALSE, "a", "b", NULL, 0U, NULL, NULL, "^1.0.0", NULL},
@@ -53,7 +53,7 @@ static const CTestSentence c_test_sentences[] = {
 static void c_test_unsilenced(void) {
   static const ConcordiaIssueKind kinds[] = {CIK_REJECTED_MANIFEST, CIK_UNTRUSTED,     CIK_DUPLICATE,           CIK_MISSING_REQUIREMENT,
                                              CIK_FIELD_SET_TWICE,   CIK_INVALID_PATCH, CIK_HOOK_REPLACED_TWICE, CIK_REQUIREMENT_LEFT_OUT,
-                                             CIK_LOAD_FAILED,       CIK_HOOK_REFUSED};
+                                             CIK_LOAD_FAILED,       CIK_HOOK_REFUSED,  CIK_NOT_INSTALLED};
   ConcordiaOverride               override;
   ConcordiaIssue                  issue;
   uint32                          i;
@@ -73,7 +73,7 @@ static void c_test_unsilenced(void) {
 int main(void) {
   NexusDataArena arena;
   const char    *sentence;
-  boolean        is_covered[CIK_HOOK_REFUSED + 1] = {FALSE};
+  boolean        is_covered[CIK_NOT_INSTALLED + 1] = {FALSE};
   uint32         i;
 
   nexus_data_arena_initialize(&arena);
@@ -87,8 +87,9 @@ int main(void) {
     }
   }
 
-  for (i = 0U; i <= (uint32)CIK_HOOK_REFUSED; i++) {
-    C_TEST_REQUIRE(is_covered[i]);
+  /* A refused hook point is the session tests'. */
+  for (i = 0U; i <= (uint32)CIK_NOT_INSTALLED; i++) {
+    C_TEST_REQUIRE(is_covered[i] || i == (uint32)CIK_HOOK_POINT_REFUSED);
   }
 
   c_test_unsilenced();

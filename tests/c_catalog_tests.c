@@ -98,6 +98,12 @@ static void c_test_manifests(const NexusPath *root, NexusDataArena *arena) {
                                          {"{" C_TEST_HEAD ",\"incompatibilities\":[{\"id\":\"x\",\"version\":\"1.0.0\",\"severity\":\"warns\","
                                           "\"reason\":\"r\"}]}",
                                           "no \"parties\"", __LINE__},
+                                         {"{" C_TEST_HEAD ",\"incompatibilities\":[{\"id\":\"x\",\"version\":\"1.0.0\",\"severity\":\"warns\","
+                                          "\"parties\":[{\"id\":\"a\"}],\"reason\":\"r\"}]}",
+                                          "two or more", __LINE__},
+                                         {"{" C_TEST_HEAD ",\"incompatibilities\":[{\"id\":\"x\",\"version\":\"1.0.0\",\"severity\":\"breaks\","
+                                          "\"parties\":[{\"id\":\"a\",\"version\":\"^1.0.0\"},{\"id\":\"a\"}],\"reason\":\"r\"}]}",
+                                          "two or more", __LINE__},
                                          {"{" C_TEST_HEAD ",\"hooks\":[{\"replaces\":false}]}", "no \"point\"", __LINE__},
                                          {"{" C_TEST_HEAD ",\"interfaces\":[]}", "\"interfaces\"", __LINE__},
                                          {"{" C_TEST_HEAD ",\"patches\":[\"a.json\"]}", "\"a.json\" is not among \"files\"", __LINE__},

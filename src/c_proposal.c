@@ -323,7 +323,7 @@ static void c_proposal_wanted_require(CProposal *proposal) {
       }
 
       if (versions.count == 0U) {
-        reason = c_proposal_reason_create(proposal, CIK_MISSING_REQUIREMENT, identifier, NULL, C_FAULT_NOT_INSTALLED);
+        reason = c_proposal_reason_create(proposal, CIK_NOT_INSTALLED, identifier, NULL, C_FAULT_NOT_INSTALLED);
       }
 
       constraint = c_proposal_constraint_add(proposal, NULL, 0U, &versions, reason);
@@ -505,7 +505,7 @@ Summary: one declaration of a "breaks" incompatibility: with its declarer and
 static void c_proposal_record_add(CProposal *proposal, uint32 declarer, const NexusJson *record) {
   const char      *identifier = nexus_json_member_text_get(record, C_MEMBER_ID);
   const NexusJson *parties    = nexus_json_member_get(record, C_MEMBER_PARTIES);
-  const char      *first      = NULL;
+  const char      *first      = nexus_json_member_text_get(parties->items[0], C_MEMBER_ID);
   const char      *second     = NULL;
 
   NexusSemanticVersion version;
@@ -539,16 +539,9 @@ static void c_proposal_record_add(CProposal *proposal, uint32 declarer, const Ne
     when[i + 1U].items = versions.items;
     when[i + 1U].count = versions.count;
 
-    if (first == NULL) {
-      first = party;
-    } else if (!nexus_strings_string_equals(first, party)) {
+    if (!nexus_strings_string_equals(first, party)) {
       second = party;
     }
-  }
-
-  /* One package alone clashes with nothing. */
-  if (second == NULL) {
-    return;
   }
 
   version = c_version_verified_parse(nexus_json_member_text_get(record, C_MEMBER_VERSION));
