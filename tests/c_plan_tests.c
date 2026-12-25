@@ -435,11 +435,13 @@ static void c_test_forced_provider(const NexusPath *root, NexusDataArena *arena)
                          "b@1.0.0 p@1.0.0"
                          "\nPackage q requires gone, which is missing."
                          "\nPackage x is incompatible with b (bx): r."
-                         "\nPackage b is part of a dependency cycle, which the profile overrides: p, b, p.");
+                         "\nPackage b is part of a dependency cycle, which the profile overrides: p, b, p."
+                         "\nPackage p is forced to load after b by the profile.");
   C_TEST_PLAN_OVERRIDDEN("forced_circular", circular, others, a_after,
                          "b@1.0.0 a@1.0.0 q@1.0.0"
                          "\nPackage x is incompatible with b (bx): r."
-                         "\nPackage b is part of a dependency cycle, which the profile overrides: a, b, a.");
+                         "\nPackage b is part of a dependency cycle, which the profile overrides: a, b, a."
+                         "\nPackage a is forced to load after b by the profile.");
   C_TEST_PLAN_OVERRIDDEN("forced_nobody", unmet, three, p_after,
                          "\nPackage p requires gone, which is missing."
                          "\nPackage q requires gone, which is missing."
@@ -585,12 +587,12 @@ static void c_test_forced_order(const NexusPath *root, NexusDataArena *arena) {
   static const ConcordiaOverride  nothing[] = {{COK_ORDER_AFTER, "a", "a"}, {COK_ORDER_AFTER, "a", "ghost"}, {COK_ORDER_AFTER, "ghost", "a"}};
 
 #define C_TEST_WAIVED(order, package, cycle) order "\nPackage " package " is part of a dependency cycle, which the profile overrides: " cycle "."
-  C_TEST_PLAN_OVERRIDDEN("forced_loose", loose, both, a_after, "b@1.0.0 a@1.0.0");
+  C_TEST_PLAN_OVERRIDDEN("forced_loose", loose, both, a_after, "b@1.0.0 a@1.0.0" "\nPackage a is forced to load after b by the profile.");
   C_TEST_PLAN_OVERRIDDEN("forced_absent", loose, both, nothing, "a@1.0.0 b@1.0.0");
-  C_TEST_PLAN_OVERRIDDEN("forced_needed", needed, both, a_after, C_TEST_WAIVED("b@1.0.0 a@1.0.0", "b", "a, b, a"));
-  C_TEST_PLAN_OVERRIDDEN("forced_mutual", mutual, both, a_after, C_TEST_WAIVED("b@1.0.0 a@1.0.0", "b", "a, b, a"));
-  C_TEST_PLAN_OVERRIDDEN("forced_other", mutual, both, b_after, C_TEST_WAIVED("a@1.0.0 b@1.0.0", "a", "b, a, b"));
-  C_TEST_PLAN_OVERRIDDEN("forced_long", chained, three, a_c, C_TEST_WAIVED("c@1.0.0 b@1.0.0 a@1.0.0", "c", "a, c, a"));
+  C_TEST_PLAN_OVERRIDDEN("forced_needed", needed, both, a_after, C_TEST_WAIVED("b@1.0.0 a@1.0.0", "b", "a, b, a") "\nPackage a is forced to load after b by the profile.");
+  C_TEST_PLAN_OVERRIDDEN("forced_mutual", mutual, both, a_after, C_TEST_WAIVED("b@1.0.0 a@1.0.0", "b", "a, b, a") "\nPackage a is forced to load after b by the profile.");
+  C_TEST_PLAN_OVERRIDDEN("forced_other", mutual, both, b_after, C_TEST_WAIVED("a@1.0.0 b@1.0.0", "a", "b, a, b") "\nPackage b is forced to load after a by the profile.");
+  C_TEST_PLAN_OVERRIDDEN("forced_long", chained, three, a_c, C_TEST_WAIVED("c@1.0.0 b@1.0.0 a@1.0.0", "c", "a, c, a") "\nPackage a is forced to load after c by the profile.");
   C_TEST_PLAN_OVERRIDDEN("forced_broken", broken, three, a_after,
                          "\nPackage a requires gone, which is missing."
                          "\nPackage b was left out because a was left out."
@@ -599,7 +601,7 @@ static void c_test_forced_order(const NexusPath *root, NexusDataArena *arena) {
                          "\nPackage c requires gone, which is missing."
                          "\nPackage a was left out because b was left out, starting with c."
                          "\nPackage b was left out because a was left out, starting with c.");
-  C_TEST_PLAN_OVERRIDDEN("forced_name", named, both, b_after, C_TEST_WAIVED("a@1.0.0 b@1.0.0", "a", "b, a, b"));
+  C_TEST_PLAN_OVERRIDDEN("forced_name", named, both, b_after, C_TEST_WAIVED("a@1.0.0 b@1.0.0", "a", "b, a, b") "\nPackage b is forced to load after a by the profile.");
   C_TEST_PLAN_OVERRIDDEN("forced_unmet", unmet, both, b_after,
                          "\nPackage b requires gone, which is missing."
                          "\nPackage a was left out because b was left out.");
@@ -671,7 +673,7 @@ static void c_test_silenced(const NexusPath *root, NexusDataArena *arena) {
        2U,
        CIK_CYCLE,
        "a",
-       "a@1.0.0 b@1.0.0\nPackage a is part of a dependency cycle, which the profile overrides: b, a, b."},
+       "a@1.0.0 b@1.0.0\nPackage a is part of a dependency cycle, which the profile overrides: b, a, b.\nPackage b is forced to load after a by the profile."},
       {"long_cycle",
        {{"a", "1.0.0", "\"requires\":[{\"id\":\"b\"}]"},
         {"b", "1.0.0", "\"requires\":[{\"id\":\"c\"}]"},
@@ -679,7 +681,7 @@ static void c_test_silenced(const NexusPath *root, NexusDataArena *arena) {
        3U,
        CIK_CYCLE,
        "b",
-       "b@1.0.0 a@1.0.0 c@1.0.0\nPackage b is part of a dependency cycle, which the profile overrides: c, b, c."},
+       "b@1.0.0 a@1.0.0 c@1.0.0\nPackage b is part of a dependency cycle, which the profile overrides: c, b, c.\nPackage c is forced to load after b by the profile."},
       {"off_the_cycle",
        {{"a", "1.0.0", "\"requires\":[{\"id\":\"b\"}]"},
         {"b", "1.0.0", "\"requires\":[{\"id\":\"a\"},{\"id\":\"c\"}]"},

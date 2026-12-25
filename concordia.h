@@ -308,7 +308,8 @@ typedef enum ConcordiaIssueKind {
   CIK_LOAD_FAILED,
   CIK_HOOK_REFUSED,       /* a warning: the package loaded, without one of its hooks */
   CIK_HOOK_POINT_REFUSED, /* a warning: the package loaded, without one of its hook points */
-  CIK_NOT_INSTALLED       /* the profile enables a package or version that the catalog has not */
+  CIK_NOT_INSTALLED,      /* the profile enables a package or version that the catalog has not */
+  CIK_FORCED_ORDER        /* a warning: a COK_ORDER_AFTER in effect, package after other */
 } ConcordiaIssueKind;
 
 /*
@@ -539,7 +540,8 @@ Description:
   A package that provides a name it requires itself meets that requirement.
   COK_IGNORE_VERSION accepts the version there is for one requirement or use.
   COK_IGNORE_INCOMPATIBILITY lets every party of an incompatibility, or of an
-  exclusive name, load. Each is reported with is_overridden.
+  exclusive name, load. Each is reported with is_overridden. So is every
+  COK_ORDER_AFTER between two packages that load, as a CIK_FORCED_ORDER.
   COK_ORDER_AFTER orders one enabled package after another, before any "uses",
   "after" or "before". Where the other requires it, the requirement must still
   be met and no longer orders the two, which is a CIK_CYCLE with is_overridden.

@@ -709,6 +709,35 @@ static void c_plan_waivers_report(CPlan *plan, const OrdoNodeState *states) {
   }
 }
 
+/* Summary: every forced order between two packages that load. */
+static void c_plan_forced_report(CPlan *plan, const OrdoNodeState *states) {
+  uint32 i;
+
+  for (i = 0U; i < plan->profile->override_count; i++) {
+    const ConcordiaOverride *override = &plan->profile->overrides[i];
+    ConcordiaIssue           issue;
+    uint32                   later;
+    uint32                   earlier;
+
+    if (override->kind != COK_ORDER_AFTER || override->other == NULL) {
+      continue;
+    }
+
+    later   = c_plan_node_find(plan, override->subject);
+    earlier = c_plan_node_find(plan, override->other);
+
+    if (later == plan->node_count || earlier == plan->node_count || later == earlier || states[later] != ONS_ORDERED ||
+        states[earlier] != ONS_ORDERED) {
+      continue;
+    }
+
+    issue               = c_issue_create(CIK_FORCED_ORDER, plan->nodes[later].identifier, plan->nodes[earlier].identifier, NULL);
+    issue.is_warning    = TRUE;
+    issue.is_overridden = TRUE;
+    c_plan_issue_add(plan, &issue);
+  }
+}
+
 /*
 Summary: the member of a node's cycle that it requires and follows on the path,
   or NULL: forcing that one after the node breaks the cycle.
@@ -1414,6 +1443,7 @@ const ConcordiaPlan *concordia_plan_compute(NexusDataArena *arena, const Concord
   }
 
   c_plan_waivers_report(&planning, ordered.states);
+  c_plan_forced_report(&planning, ordered.states);
   c_plan_warnings_report(&planning, is_loadable);
 
   order = (uint32 *)nexus_data_arena_allocate(arena, (uint_large)ordered.count * NEXUS_SIZEOF(uint32));

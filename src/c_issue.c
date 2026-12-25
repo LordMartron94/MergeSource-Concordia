@@ -25,6 +25,7 @@
 #define C_ISSUE_LOAD            "failed to load"
 #define C_ISSUE_HOOK_REFUSED    "has a hook that was not added, on %s"
 #define C_ISSUE_POINT_REFUSED   "has a hook point that was refused, %s"
+#define C_ISSUE_FORCED          "is forced to load after %s by the profile"
 #define C_ISSUE_INCOMPATIBILITY " (%s)"
 #define C_ISSUE_RESOLVER        ", resolved by %s"
 #define C_ISSUE_OVERRIDDEN      ", which the profile overrides"
@@ -135,6 +136,9 @@ const char *concordia_issue_format(NexusDataArena *arena, const ConcordiaIssue *
   case CIK_HOOK_POINT_REFUSED:
     c_issue_append_check(nexus_strings_string_builder_append_formatted(&builder, C_ISSUE_POINT_REFUSED, other));
     break;
+  case CIK_FORCED_ORDER:
+    c_issue_append_check(nexus_strings_string_builder_append_formatted(&builder, C_ISSUE_FORCED, other));
+    break;
   default:
     NEXUS_PROGRAM_PANIC("unknown ConcordiaIssueKind %u", (uint32)issue->kind);
   }
@@ -147,7 +151,8 @@ const char *concordia_issue_format(NexusDataArena *arena, const ConcordiaIssue *
     c_issue_append_check(nexus_strings_string_builder_append_formatted(&builder, C_ISSUE_RESOLVER, issue->resolved_by));
   }
 
-  if (issue->is_overridden) {
+  /* A forced order is the profile's own, and its sentence says so. */
+  if (issue->is_overridden && issue->kind != CIK_FORCED_ORDER) {
     c_issue_append_check(nexus_strings_string_builder_append(&builder, C_ISSUE_OVERRIDDEN));
   }
 
@@ -203,6 +208,7 @@ boolean concordia_issue_override_get(const ConcordiaIssue *issue, ConcordiaOverr
   case CIK_HOOK_REFUSED:
   case CIK_HOOK_POINT_REFUSED:
   case CIK_NOT_INSTALLED:
+  case CIK_FORCED_ORDER:
     return FALSE;
   default:
     NEXUS_PROGRAM_PANIC("unknown ConcordiaIssueKind %u", (uint32)issue->kind);
