@@ -21,7 +21,9 @@ struct ConcordiaSession {
   NexusDataArena arena;
   PPluginLoader *loader;
 
-  const ConcordiaData *data; /* what plugins read */
+  const ConcordiaData *data; /* what plugins read; non-NULL once every plugin has started */
+
+  CHooks hooks;
 
   CSessionEntry *entries; /* in plan order */
   uint32         entry_count;
@@ -42,6 +44,70 @@ static const NexusJson *c_session_field_get(void *context, const char *type, con
   }
 
   return concordia_data_field_get(session->data, type, record, field);
+}
+
+/* Summary: concordia.hooks, whose context is the session. */
+static void c_session_point_declare(void *context, const char *point, ConcordiaFunction *original) {
+  ConcordiaSession *session = (ConcordiaSession *)context;
+  CHookPoint        declared;
+
+  NEXUS_PROGRAM_PRECONDITION(point != NULL && original != NULL, "concordia.hooks point_declare: NULL argument");
+
+  declared.name     = nexus_data_arena_text_copy(&session->arena, point, nexus_strings_string_length_get(point));
+  declared.original = original;
+  c_hooks_point_add(&session->arena, &session->hooks, &declared);
+}
+
+static boolean c_session_hook_add(void *context, const char *point, ConcordiaFunction *hook, ConcordiaFunction **out_next) {
+  ConcordiaSession *session = (ConcordiaSession *)context;
+  const CHookPoint *declared;
+  CHook             added;
+
+  NEXUS_PROGRAM_PRECONDITION(point != NULL && hook != NULL && out_next != NULL, "concordia.hooks hook_add: NULL argument");
+
+  declared = c_hooks_point_find(&session->hooks, point);
+
+  if (declared == NULL) {
+    return FALSE;
+  }
+
+  added.point    = declared->name;
+  added.hook     = hook;
+  added.out_next = out_next;
+  c_hooks_add(&session->arena, &session->hooks, &added);
+
+  return TRUE;
+}
+
+static ConcordiaFunction *c_session_point_get(void *context, const char *point) {
+  const ConcordiaSession *session = (const ConcordiaSession *)context;
+
+  NEXUS_PROGRAM_PRECONDITION(point != NULL, "concordia.hooks point_get: NULL point");
+
+  if (session->data == NULL) {
+    return NULL;
+  }
+
+  return c_hooks_head_get(&session->hooks, point);
+}
+
+/*
+Summary: offers on the loader what a session offers its plugins. The one place
+  that does, so that what is offered can be withdrawn.
+*/
+static void c_session_interfaces_offer(ConcordiaSession *session) {
+  ConcordiaValues values;
+  ConcordiaHooks  hooks;
+
+  values.context   = session;
+  values.field_get = c_session_field_get;
+  PROTEUS_PROVIDE(session->loader, ConcordiaValues, &values);
+
+  hooks.context       = session;
+  hooks.point_declare = c_session_point_declare;
+  hooks.hook_add      = c_session_hook_add;
+  hooks.point_get     = c_session_point_get;
+  PROTEUS_PROVIDE(session->loader, ConcordiaHooks, &hooks);
 }
 
 /* Summary: TRUE when name is the package's identifier or a name it provides. */
@@ -421,7 +487,6 @@ static NexusError *c_session_entry_fail(ConcordiaSession *session, uint32 number
 NexusError *concordia_session_start(const ConcordiaCatalog *catalog, const ConcordiaPlan *plan, PPluginLoader *loader, const NexusPath *journal,
                                     ConcordiaSession **out_session) {
   ConcordiaSession *session;
-  ConcordiaValues   values;
   NexusError       *error = NEXUS_PROGRAM_ERROR_SUCCESS();
   NexusError       *stop_error;
   const char       *fault;
@@ -441,9 +506,7 @@ NexusError *concordia_session_start(const ConcordiaCatalog *catalog, const Conco
     session->entries[i].package = concordia_catalog_package_get(catalog, plan->order[i]);
   }
 
-  values.context   = session;
-  values.field_get = c_session_field_get;
-  PROTEUS_PROVIDE(loader, ConcordiaValues, &values);
+  c_session_interfaces_offer(session);
 
   for (i = 0U; i < plan->count; i++) {
     if (!c_session_requirements_check(session, i, &plan->issues) || !session->entries[i].package->has_binary) {
@@ -479,7 +542,8 @@ NexusError *concordia_session_start(const ConcordiaCatalog *catalog, const Conco
     return error;
   }
 
-  /* Every plugin has started, so what failed to start patches nothing. */
+  /* Every plugin has started, so the chains are complete and what failed to start patches nothing. */
+  c_hooks_link(&session->hooks);
   session->data = concordia_data_compute(&session->arena, catalog, plan, session);
   *out_session  = session;
 

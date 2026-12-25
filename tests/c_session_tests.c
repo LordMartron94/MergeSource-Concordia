@@ -207,6 +207,7 @@ typedef struct CTestRun {
   CTestJournal      journal;
   CTestProbe        probe;
   CTestReader       reader;
+  CTestChain        chain;
 
   char       written[512]; /* What the plugins reported, in order. */
   uint_large length;
@@ -244,6 +245,7 @@ static void c_test_run_create(const CTestHost *host, CTestRun *run, PPluginLoade
   PROTEUS_PROVIDE(run->loader, CTestJournal, &run->journal);
   PROTEUS_REQUIRE(run->loader, CTestProbe, NULL, PROTEUS_OPTIONAL);
   PROTEUS_REQUIRE(run->loader, CTestReader, NULL, PROTEUS_OPTIONAL);
+  PROTEUS_REQUIRE(run->loader, CTestChain, NULL, PROTEUS_OPTIONAL);
 }
 
 static void c_test_run_destroy(CTestRun *run) {
@@ -660,6 +662,49 @@ static void c_test_values(const CTestHost *host, const NexusPath *root) {
   c_test_run_destroy(&run);
 }
 
+/* Summary: what the chain of the started owner answers. */
+static int32 c_test_run_damage(CTestRun *run, const ConcordiaSession *session, const char *identifier) {
+  PPlugin *plugin = concordia_session_plugin_get(session, identifier);
+
+  if (plugin == NULL) {
+    return -2;
+  }
+
+  c_test_succeed(PROTEUS_BIND(run->loader, plugin, CTestChain, &run->chain));
+
+  return run->chain.damage == NULL ? -3 : CTestChain_damage(&run->chain);
+}
+
+/* What a package with a hook says of it. */
+#define C_TEST_DECLARES        ",\"declares\":[\"" C_TEST_POINT "\"]"
+#define C_TEST_HOOKS           ",\"hooks\":[{\"point\":\"" C_TEST_POINT "\"}]"
+#define C_TEST_HOOKS_OF(owner) C_TEST_REQUIRES(owner) C_TEST_HOOKS
+
+/* Summary: a hook changes what the owner's chain answers, and the later plugin in load order is called first. */
+static void c_test_hook_chain(const CTestHost *host, const NexusPath *root) {
+  static const char *const names[]   = {"chain", "chain-reordered"};
+  static const char *const members[] = {C_TEST_HOOKS_OF("owner"), C_TEST_HOOKS_OF("owner") ",\"after\":[\"second\"]"};
+  static const int32       answers[] = {123, 132};
+
+  ConcordiaSession *session;
+  NexusPath         directory;
+  CTestRun          run;
+  uint32            i;
+
+  for (i = 0U; i < NEXUS_SIZEOF(members) / NEXUS_SIZEOF(members[0]); i++) {
+    directory = c_test_path(root, names[i]);
+    c_test_run_create(host, &run, NULL);
+    c_test_run_package(host, &run, &directory, "second", C_TEST_PLUGIN_SECOND, C_TEST_HOOKS_OF("owner"));
+    c_test_run_package(host, &run, &directory, "first", C_TEST_PLUGIN_FIRST, members[i]);
+    c_test_run_package(host, &run, &directory, "owner", C_TEST_PLUGIN_OWNER, C_TEST_DECLARES);
+    session = c_test_run_start(&run, NULL);
+    C_TEST_REQUIRE(concordia_session_issues_get(session).count == 0U);
+    C_TEST_REQUIRE(c_test_run_damage(&run, session, "owner") == answers[i]);
+    c_test_succeed(concordia_session_stop(session));
+    c_test_run_destroy(&run);
+  }
+}
+
 /* Summary: the loader trusts a binary's hash only for as long as its admission takes. */
 static void c_test_hash_trust(const CTestHost *host, const NexusPath *root) {
   static const byte other[NEXUS_HASH_SHA256_SIZE] = {7U};
@@ -776,6 +821,7 @@ int main(int argc, char **argv) {
   c_test_failure(&host, &root);
   c_test_data(&host, &root);
   c_test_values(&host, &root);
+  c_test_hook_chain(&host, &root);
   c_test_mismatches(&host, &root);
   c_test_hash_trust(&host, &root);
   c_test_journal(&host, &root);

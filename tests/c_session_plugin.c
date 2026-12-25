@@ -1,7 +1,7 @@
 #include <nexus.h>
 #include <proteus_plugin_api.h>
 
-#ifdef C_PLUGIN_READS
+#if defined(C_PLUGIN_READS) || defined(C_PLUGIN_OWNS) || defined(C_PLUGIN_HOOKS)
 #  include "../concordia.h"
 #endif
 #include "./c_session_interfaces.h"
@@ -11,7 +11,9 @@ One source, many builds. C_PLUGIN_IDENTIFIER names the plugin and
 C_PLUGIN_BUILD is what its greeting answers. A build with C_PLUGIN_GREETS
 provides the greeting, one with C_PLUGIN_ASKS requires it and exports the
 probe, one with C_PLUGIN_READS requires concordia.values and exports the
-reader, and C_PLUGIN_FAILS and C_PLUGIN_CRASHES say what load does.
+reader, and C_PLUGIN_FAILS and C_PLUGIN_CRASHES say what load does. A build
+with C_PLUGIN_OWNS declares the test's hook point and exports the chain, one
+with C_PLUGIN_HOOKS hooks that point.
 */
 
 __attribute__((constructor)) static void c_plugin_construct(void) {
@@ -60,6 +62,37 @@ static void c_plugin_report(void *context, const char *type, const char *record,
 PROTEUS_EXPORT_DEFINE(CTestReader) = {NULL, c_plugin_report};
 #endif
 
+#if defined(C_PLUGIN_OWNS) || defined(C_PLUGIN_HOOKS)
+PROTEUS_IMPORT_DEFINE(ConcordiaHooks);
+#endif
+
+#ifdef C_PLUGIN_OWNS
+static int32 c_plugin_original(int32 value) {
+  return value * C_PLUGIN_BUILD;
+}
+
+static int32 c_plugin_damage(void *context) {
+  CTestDamage *head = (CTestDamage *)ConcordiaHooks_point_get(&ConcordiaHooks_import, C_TEST_POINT);
+
+  (void)context;
+
+  return head == NULL ? -1 : head(1);
+}
+
+PROTEUS_EXPORT_DEFINE(CTestChain) = {NULL, c_plugin_damage};
+#endif
+
+#ifdef C_PLUGIN_HOOKS
+static ConcordiaFunction *c_plugin_next = NULL;
+
+/* Summary: appends this build's digit to what the next link answers. */
+static int32 c_plugin_hook(int32 value) {
+  CTestDamage *next = (CTestDamage *)c_plugin_next;
+
+  return next == NULL ? -1 : next(value) * 10 + C_PLUGIN_BUILD;
+}
+#endif
+
 static NexusError *c_plugin_load(const ProteusState *state, void **out_user_data) {
   (void)state;
   *out_user_data = NULL;
@@ -67,6 +100,14 @@ static NexusError *c_plugin_load(const ProteusState *state, void **out_user_data
 
 #ifdef C_PLUGIN_READS
   c_plugin_report(NULL, "weapon", "sword", "damage");
+#endif
+
+#ifdef C_PLUGIN_OWNS
+  ConcordiaHooks_point_declare(&ConcordiaHooks_import, C_TEST_POINT, (ConcordiaFunction *)c_plugin_original);
+#endif
+
+#ifdef C_PLUGIN_HOOKS
+  c_plugin_note(ConcordiaHooks_hook_add(&ConcordiaHooks_import, C_TEST_POINT, (ConcordiaFunction *)c_plugin_hook, &c_plugin_next) ? "yes " : "no ");
 #endif
 
 #ifdef C_PLUGIN_CRASHES
@@ -91,7 +132,9 @@ static const ProteusPluginLifecycle c_plugin_lifecycle = {c_plugin_load, c_plugi
 
 #define C_PLUGIN_COMPATIBLE PROTEUS_VERSION_COMPATIBLE(PROTEUS_VERSION(1, 0, 0))
 
-#ifdef C_PLUGIN_READS
+#if defined(C_PLUGIN_OWNS) || defined(C_PLUGIN_HOOKS)
+#  define C_PLUGIN_REQUIRES(R) R(CTestJournal, PROTEUS_REQUIRED, C_PLUGIN_COMPATIBLE) R(ConcordiaHooks, PROTEUS_REQUIRED, C_PLUGIN_COMPATIBLE)
+#elif defined(C_PLUGIN_READS)
 #  define C_PLUGIN_REQUIRES(R) R(CTestJournal, PROTEUS_REQUIRED, C_PLUGIN_COMPATIBLE) R(ConcordiaValues, PROTEUS_REQUIRED, C_PLUGIN_COMPATIBLE)
 #elif defined(C_PLUGIN_ASKS)
 #  define C_PLUGIN_REQUIRES(R) R(CTestJournal, PROTEUS_REQUIRED, C_PLUGIN_COMPATIBLE) R(CTestGreeting, PROTEUS_REQUIRED, C_PLUGIN_COMPATIBLE)
@@ -105,6 +148,8 @@ static const ProteusPluginLifecycle c_plugin_lifecycle = {c_plugin_load, c_plugi
 #  define C_PLUGIN_PROVIDES(P) P(CTestProbe)
 #elif defined(C_PLUGIN_READS)
 #  define C_PLUGIN_PROVIDES(P) P(CTestReader)
+#elif defined(C_PLUGIN_OWNS)
+#  define C_PLUGIN_PROVIDES(P) P(CTestChain)
 #else
 #  define C_PLUGIN_PROVIDES(P)
 #endif
