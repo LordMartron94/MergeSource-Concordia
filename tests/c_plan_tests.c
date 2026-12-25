@@ -321,6 +321,32 @@ static void c_test_resolved(const NexusPath *root, NexusDataArena *arena) {
 }
 
 /*
+Summary: a package that lost a clash loads after all when the one it lost to is
+  left out later, once, and what lost the same way in turn follows.
+*/
+static void c_test_returns(const NexusPath *root, NexusDataArena *arena) {
+  static const CTestPackage       record[]   = {{"k", "1.0.0", C_TEST_CLASH("kr", "1.0.0", "breaks", "k", "r")},
+                                                {"l", "1.0.0", C_TEST_CLASH("wl", "1.0.0", "breaks", "w", "l")},
+                                                {"r", "1.0.0", ""},
+                                                {"w", "1.0.0", "\"requires\":[{\"id\":\"r\"}]"}};
+  static const ConcordiaReference four[]     = {{"w", NULL}, {"k", NULL}, {"l", NULL}, {"r", NULL}};
+  static const CTestPackage       exclusive[] = {{"k", "1.0.0", C_TEST_CLASH("kr", "1.0.0", "breaks", "k", "r")},
+                                                 {"r", "1.0.0", ""},
+                                                 {"y", "1.0.0", "\"requires\":[{\"id\":\"r\"}],\"provides\":[{\"name\":\"ui\",\"exclusive\":true}]"},
+                                                 {"z", "1.0.0", "\"provides\":[{\"name\":\"ui\"}]"}};
+  static const ConcordiaReference rivals[]   = {{"y", NULL}, {"k", NULL}, {"z", NULL}, {"r", NULL}};
+
+  C_TEST_PLAN("returned_party", record, four,
+              "k@1.0.0 l@1.0.0"
+              "\nPackage r is incompatible with k (kr): r."
+              "\nPackage w was left out because r was left out.");
+  C_TEST_PLAN("returned_provider", exclusive, rivals,
+              "k@1.0.0 z@1.0.0"
+              "\nPackage r is incompatible with k (kr): r."
+              "\nPackage y was left out because r was left out.");
+}
+
+/*
 Summary: an exclusive name has one provider: the chosen one, else the one enabled
   first, and what requires it then waits for the choice.
 */
@@ -1162,6 +1188,7 @@ int main(void) {
   c_test_incompatible(&root, &arena);
   c_test_resolved(&root, &arena);
   c_test_exclusive(&root, &arena);
+  c_test_returns(&root, &arena);
   c_test_ignored_version(&root, &arena);
   c_test_ignored_incompatibility(&root, &arena);
   c_test_forced_order(&root, &arena);

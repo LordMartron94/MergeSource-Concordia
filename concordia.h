@@ -529,6 +529,9 @@ Description:
   and cannot load is not replaced: the other providers are still left out, the
   name stays unprovided, and what requires it names the chosen one as its cause.
   A choice that names no enabled provider is no choice.
+  Clashes are settled from the one whose loser was enabled first. A package that
+  lost one is taken back, once, when a package it lost to is then left out; what
+  a resolver that comes back this way would resolve stays left out.
   No provided name may be the identifier of an installed package: its provider
   is left out, CIK_INCOMPATIBLE with the name in other, also when that package
   is not enabled. When it is enabled after the provider, it is the later of the
