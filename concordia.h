@@ -283,9 +283,6 @@ extern NEXUS_NODISCARD NexusError *concordia_package_seal(ProteusRuntime *proteu
 
 /*
 Summary: ConcordiaIssueKind says what is wrong with a package.
-Description:
-  A CIK_LOAD_FAILED that is a warning is about a package that did load: one of
-  its hooks was not added.
 */
 
 typedef enum ConcordiaIssueKind {
@@ -301,7 +298,8 @@ typedef enum ConcordiaIssueKind {
   CIK_INVALID_PATCH,
   CIK_HOOK_REPLACED_TWICE,
   CIK_REQUIREMENT_LEFT_OUT,
-  CIK_LOAD_FAILED
+  CIK_LOAD_FAILED,
+  CIK_HOOK_REFUSED /* a warning: the package loaded, without one of its hooks */
 } ConcordiaIssueKind;
 
 /*
@@ -310,8 +308,8 @@ Description:
   package is the package's identifier, or its directory when its manifest gives
   none. other is the second package or the name concerned: the requirement, the
   provided name, or the earlier of two packages that set a field or replace a
-  hook point, of which package is the later. A CIK_LOAD_FAILED warning has in
-  other the hook point. A CIK_MISSING_REQUIREMENT with no
+  hook point, of which package is the later. A CIK_HOOK_REFUSED has in other
+  the hook point. A CIK_MISSING_REQUIREMENT with no
   other means that package is enabled and not installed. A CIK_CYCLE has in other
   what package requires on the cycle, or NULL when forcing an order cannot
   take it out.
@@ -578,9 +576,12 @@ Description:
   The session offers concordia.values and concordia.hooks on the loader. Once
   every plugin has started it links the hook chains and computes the patched
   data, which plugins use from then on; field_get and point_get give NULL
-  before that. What field_get gives is valid until the session is stopped. The
-  loader keeps the offers after that, so load no further plugin that requires
-  either through it before another session starts.
+  before that. What field_get gives is valid until the session is stopped.
+  Stopping, and a start that returns no session, withdraw both offers from the
+  loader: a plugin that requires either is then refused. A plugin that the
+  application itself loaded while they were offered keeps its table, so unload
+  it first. The withdrawal is by name, so it also takes the offers of another
+  session on the same loader.
   Two packages that replace one hook point are a session issue,
   CIK_HOOK_REPLACED_TWICE, a warning.
   A requirement that a forced order runs against starts later than what requires
@@ -620,11 +621,12 @@ Errors: a NULL session or identifier asserts.
 */
 extern PPlugin *concordia_session_plugin_get(const ConcordiaSession *session, const char *identifier);
 /*
-Summary: concordia_session_stop unloads the plugins in reverse load order and
-  releases the session.
+Summary: concordia_session_stop unloads the plugins in reverse load order,
+  withdraws concordia.values and concordia.hooks and releases the session.
 Errors:
   A NULL session asserts. Returns Proteus's error for a plugin that does not
-  unload; the session then keeps it and those before it, to be stopped again.
+  unload; the session then keeps it, those before it and the offers, to be
+  stopped again.
 */
 extern NEXUS_NODISCARD NexusError *concordia_session_stop(ConcordiaSession *session);
 /*
