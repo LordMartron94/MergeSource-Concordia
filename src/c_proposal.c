@@ -733,8 +733,9 @@ static void c_proposal_wishes_add(CProposal *proposal) {
 static void c_proposal_change_add(CProposal *proposal, ConcordiaChangeKind kind, const char *subject, const char *before, const char *after) {
   ConcordiaChange change;
 
-  change.kind       = kind;
-  change.subject    = subject;
+  change.kind          = kind;
+  change.override_kind = COK_IGNORE_INCOMPATIBILITY;
+  change.subject       = subject;
   change.from       = before;
   change.to         = after;
   proposal->changes = (ConcordiaChange *)nexus_data_arena_array_append(proposal->arena, proposal->changes, &proposal->change_count,
@@ -923,6 +924,7 @@ static ConcordiaProfile c_proposal_profile_create(CProposal *proposal, const boo
     if (chosen[proposal->item_count + i]) {
       concordia_profile_override_add(proposal->arena, &profile, &proposal->ignores[i]);
       c_proposal_change_add(proposal, CCK_OVERRIDE, proposal->ignores[i].subject, NULL, proposal->ignores[i].other);
+      proposal->changes[proposal->change_count - 1U].override_kind = proposal->ignores[i].kind;
     }
   }
 

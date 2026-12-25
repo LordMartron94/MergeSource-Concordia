@@ -589,10 +589,11 @@ Summary: ConcordiaChange is one difference between a proposed profile and the
 Ownership: the strings are the proposal's.
 */
 typedef struct ConcordiaChange {
-  ConcordiaChangeKind kind;
-  const char         *subject;
-  const char         *from; /* may be NULL */
-  const char         *to;   /* may be NULL */
+  ConcordiaChangeKind   kind;
+  ConcordiaOverrideKind override_kind; /* of a CCK_OVERRIDE, which it says; else to be ignored */
+  const char           *subject;
+  const char           *from; /* may be NULL */
+  const char           *to;   /* may be NULL; of a CCK_OVERRIDE, the override's "other" */
 } ConcordiaChange;
 
 /* What a proposal may do besides enabling packages, choosing versions and providers. */

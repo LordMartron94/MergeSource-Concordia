@@ -96,6 +96,31 @@ static ConcordiaCatalog *c_test_case_load(const NexusPath *root, NexusDataArena 
   return catalog;
 }
 
+/* Summary: TRUE when each override change is, kind and all, one the proposed profile has. */
+static boolean c_test_overrides_named(const ConcordiaProposal *proposal) {
+  uint32 i;
+  uint32 at;
+
+  for (i = 0U; i < proposal->change_count; i++) {
+    const ConcordiaChange *change = &proposal->changes[i];
+
+    for (at = 0U; change->kind == CCK_OVERRIDE && at < proposal->profile.override_count; at++) {
+      const ConcordiaOverride *override = &proposal->profile.overrides[at];
+
+      if (override->kind == change->override_kind && nexus_strings_string_equals(override->subject, change->subject) &&
+          nexus_strings_string_equals_nullable(override->other, change->to)) {
+        break;
+      }
+    }
+
+    if (change->kind == CCK_OVERRIDE && at == proposal->profile.override_count) {
+      return FALSE;
+    }
+  }
+
+  return TRUE;
+}
+
 static void c_test_propose(const NexusPath *root, NexusDataArena *arena, const char *name, const CTestCase *test, const char *expected, int line) {
   const ConcordiaProposal *proposal;
   ConcordiaProposalOptions options;
@@ -115,6 +140,10 @@ static void c_test_propose(const NexusPath *root, NexusDataArena *arena, const c
 
   if (proposal->status == CPS_PROPOSED && !c_test_profile_holds(arena, catalog, &proposal->profile)) {
     c_test_failure_report(__FILE__, line, "the proposed profile does not hold");
+  }
+
+  if (proposal->status == CPS_PROPOSED && !c_test_overrides_named(proposal)) {
+    c_test_failure_report(__FILE__, line, "an override change does not name its override");
   }
 }
 
@@ -641,7 +670,7 @@ static void c_test_random_sets(const NexusPath *root, NexusDataArena *arena) {
           is_right = is_right && (may_disable || c_test_enabled_check(&proposal->profile, set.profile.enabled[i].identifier));
         }
 
-        is_right = is_right && c_test_profile_holds(arena, set.catalogs[0], &proposal->profile);
+        is_right = is_right && c_test_profile_holds(arena, set.catalogs[0], &proposal->profile) && c_test_overrides_named(proposal);
 
         /* Nothing is disabled when a profile that keeps everything holds. */
         is_right = is_right && (!disables || !c_test_exhaustive_check(&set, TRUE, may_ignore));
