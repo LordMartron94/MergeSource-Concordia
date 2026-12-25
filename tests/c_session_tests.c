@@ -813,6 +813,27 @@ static void c_test_hook_failure(const CTestHost *host, const NexusPath *root) {
   c_test_run_destroy(&run);
 }
 
+/*
+Summary: a chain loses a plugin's hooks as that plugin unloads, so an owner
+  that calls its point while it unloads reaches no unloaded code.
+*/
+static void c_test_hook_stop(const CTestHost *host, const NexusPath *root) {
+  NexusPath         directory = c_test_path(root, "hook-stop");
+  ConcordiaSession *session;
+  CTestRun          run;
+
+  c_test_run_create(host, &run, NULL);
+  c_test_run_package(host, &run, &directory, "owner", C_TEST_PLUGIN_OWNER, C_TEST_DECLARES);
+  c_test_run_package(host, &run, &directory, "first", C_TEST_PLUGIN_FIRST, C_TEST_HOOKS_OF("owner"));
+  c_test_run_package(host, &run, &directory, "second", C_TEST_PLUGIN_SECOND, C_TEST_HOOKS_OF("owner"));
+  session    = c_test_run_start(&run, NULL);
+  run.length = 0U;
+  nexus_memory_bytes_clear(run.written, NEXUS_SIZEOF(run.written));
+  c_test_succeed(concordia_session_stop(session));
+  c_test_run_written_expect(&run, "second- first- original owner- ", __LINE__);
+  c_test_run_destroy(&run);
+}
+
 /* How a manifest or the moment keeps a point or a hook from being taken. */
 typedef struct CTestUnlisted {
   const char *scenario;
@@ -996,6 +1017,7 @@ int main(int argc, char **argv) {
   c_test_hook_taken(&host, &root);
   c_test_hook_replacement(&host, &root);
   c_test_hook_failure(&host, &root);
+  c_test_hook_stop(&host, &root);
   c_test_mismatches(&host, &root);
   c_test_hash_trust(&host, &root);
   c_test_journal(&host, &root);

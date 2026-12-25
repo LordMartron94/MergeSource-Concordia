@@ -723,6 +723,7 @@ NexusError *concordia_session_stop(ConcordiaSession *session) {
     }
 
     session->entries[i - 1U].plugin = NULL;
+    c_hooks_forget(&session->hooks, i - 1U);
   }
 
   nexus_data_arena_release(&session->arena);

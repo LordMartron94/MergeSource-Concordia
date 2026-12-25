@@ -138,6 +138,12 @@ static NexusError *c_plugin_load(const ProteusState *state, void **out_user_data
 
 static NexusError *c_plugin_unload(void *user_data) {
   (void)user_data;
+
+#ifdef C_PLUGIN_OWNS
+  /* The plugins that hooked have been unloaded, so the chain is the original again. */
+  c_plugin_note(c_plugin_damage(NULL) == C_PLUGIN_BUILD ? "original " : "hooked ");
+#endif
+
   c_plugin_note(C_PLUGIN_IDENTIFIER "- ");
 
   return NEXUS_PROGRAM_ERROR_SUCCESS();
