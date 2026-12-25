@@ -631,6 +631,18 @@ typedef struct ConcordiaChange {
   const char           *to;   /* may be NULL; of a CCK_OVERRIDE, the override's "other" */
 } ConcordiaChange;
 
+/*
+Summary: concordia_change_format says a change as one sentence for a person, as
+  what to do: nothing has been applied.
+Returns: the sentence, in the arena.
+Ownership: change is borrowed for the call.
+Errors: a NULL arena, change or change->subject and an unknown kind or
+  override_kind assert or panic, as does a NULL "from" or "to" where the kind
+  needs it: a CCK_VERSION both, a CCK_PROVIDER and the overrides that take an
+  "other" their "to".
+*/
+extern const char *concordia_change_format(NexusDataArena *arena, const ConcordiaChange *change);
+
 /* What a proposal may do besides enabling packages, choosing versions and providers. */
 #define CONCORDIA_PROPOSE_DISABLE 0x1U
 #define CONCORDIA_PROPOSE_IGNORE  0x2U

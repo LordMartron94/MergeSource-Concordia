@@ -95,6 +95,57 @@ static void c_test_versioned(void) {
   C_TEST_REQUIRE(concordia_issue_override_get(&issue, &override) && override.other != NULL && nexus_strings_string_equals(override.other, "1.2.0"));
 }
 
+typedef struct CTestChange {
+  ConcordiaChange change;
+  const char     *sentence;
+} CTestChange;
+
+/* Fields in order: kind, override_kind, subject, from, to. */
+static const CTestChange c_test_changes[] = {
+    {{CCK_ENABLE, COK_IGNORE_INCOMPATIBILITY, "a", NULL, "1.2.0"}, "Enable package a at version 1.2.0."},
+    {{CCK_ENABLE, COK_IGNORE_INCOMPATIBILITY, "a", NULL, NULL}, "Enable package a."},
+    {{CCK_DISABLE, COK_IGNORE_INCOMPATIBILITY, "a", "1.2.0", NULL}, "Disable package a."},
+    {{CCK_VERSION, COK_IGNORE_INCOMPATIBILITY, "a", "1.2.0", "2.0.0"}, "Change package a from version 1.2.0 to 2.0.0."},
+    {{CCK_PROVIDER, COK_IGNORE_INCOMPATIBILITY, "ui", NULL, "b"}, "Choose package b to provide ui."},
+    {{CCK_PROVIDER, COK_IGNORE_INCOMPATIBILITY, "ui", "a", "b"}, "Choose package b instead of a to provide ui."},
+    {{CCK_OVERRIDE, COK_IGNORE_INCOMPATIBILITY, "a.clash", NULL, NULL}, "Ignore incompatibility a.clash."},
+    {{CCK_OVERRIDE, COK_IGNORE_INCOMPATIBILITY, "a.clash", NULL, "1.0.0"}, "Ignore incompatibility a.clash at version 1.0.0."},
+    {{CCK_OVERRIDE, COK_IGNORE_VERSION, "a", NULL, "b"}, "Let package a accept the version of b that is there."},
+    {{CCK_OVERRIDE, COK_IGNORE_RESOLVER, "a", NULL, NULL}, "Switch off what package a resolves."},
+    {{CCK_OVERRIDE, COK_CHOOSE_PROVIDER, "ui", NULL, "b"}, "Choose package b to provide ui."},
+    {{CCK_OVERRIDE, COK_ORDER_AFTER, "a", NULL, "b"}, "Load package a after b."}};
+
+/* Summary: every kind of change and of override has its sentence. */
+static void c_test_change_sentences(NexusDataArena *arena) {
+  boolean     is_covered[CCK_OVERRIDE + 1]             = {FALSE};
+  boolean     is_override_covered[COK_ORDER_AFTER + 1] = {FALSE};
+  const char *sentence;
+  uint32      i;
+
+  for (i = 0U; i < NEXUS_SIZEOF(c_test_changes) / NEXUS_SIZEOF(c_test_changes[0]); i++) {
+    const ConcordiaChange *change = &c_test_changes[i].change;
+
+    sentence                 = concordia_change_format(arena, change);
+    is_covered[change->kind] = TRUE;
+
+    if (change->kind == CCK_OVERRIDE) {
+      is_override_covered[change->override_kind] = TRUE;
+    }
+
+    if (!nexus_strings_string_equals(sentence, c_test_changes[i].sentence)) {
+      c_test_failure_report(__FILE__, __LINE__, sentence);
+    }
+  }
+
+  for (i = 0U; i <= (uint32)CCK_OVERRIDE; i++) {
+    C_TEST_REQUIRE(is_covered[i]);
+  }
+
+  for (i = 0U; i <= (uint32)COK_ORDER_AFTER; i++) {
+    C_TEST_REQUIRE(is_override_covered[i]);
+  }
+}
+
 int main(void) {
   NexusDataArena arena;
   const char    *sentence;
@@ -119,6 +170,7 @@ int main(void) {
 
   c_test_unsilenced();
   c_test_versioned();
+  c_test_change_sentences(&arena);
   nexus_data_arena_release(&arena);
 
   return c_test_failures == 0 ? 0 : 1;

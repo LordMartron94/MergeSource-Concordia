@@ -61,7 +61,7 @@ c_run(0 "^demo.base 1.2.3\ndemo.app 1.0.0\nPackage demo.lost requires demo.gone,
     "${PLAN}" "${planned}" "${public_key}" "demo.*" demo.app demo.base demo.lost)
 
 # The broken set is fixed by one proposal, whose changes come first.
-c_run(0 "^enable demo.base to 1.2.3\ndemo.base 1.2.3\ndemo.app 1.0.0\n$"
+c_run(0 "^Enable package demo\\.base at version 1\\.2\\.3\\.\ndemo.base 1.2.3\ndemo.app 1.0.0\n$"
     "${PROPOSE}" "${planned}" "${public_key}" "demo.*" demo.app)
 c_run(1 "^Package demo.lost requires demo.gone, which is missing.\n$" "${PROPOSE}" "${planned}" "${public_key}" "demo.*" demo.lost)
 

@@ -222,7 +222,7 @@ int main(int argc, char **argv) {
 
   for (index = 0U; index < proposal->change_count; index += 1U) {
     c_application_check(proposal->changes[index].kind == CCK_ENABLE, "the proposal only enables packages");
-    NEXUS_PROGRAM_CHECK(nexus_stdio_stdout_write_formatted("  enable %s\n", proposal->changes[index].subject));
+    NEXUS_PROGRAM_CHECK(nexus_stdio_stdout_write_formatted("  %s\n", concordia_change_format(&arena, &proposal->changes[index])));
   }
 
   profile = proposal->profile;

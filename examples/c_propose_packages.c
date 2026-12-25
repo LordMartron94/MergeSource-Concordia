@@ -16,9 +16,6 @@ nothing can be proposed, prints why. One trusted signer signed them all.
 #define C_PROPOSE_ARGUMENT_IDENTIFIERS   3
 #define C_PROPOSE_ARGUMENT_FIRST_ENABLED 4
 
-/* In the order of ConcordiaChangeKind. */
-static const char *const c_propose_changes[] = {"enable", "disable", "version", "provider", "override"};
-
 int main(int argc, char **argv) {
   NexusDataArena   arena;
   ConcordiaSigner  signer;
@@ -63,19 +60,7 @@ int main(int argc, char **argv) {
   proposal = concordia_proposal_compute(&arena, catalog, &profile, NULL);
 
   for (i = 0U; i < proposal->change_count; i++) {
-    const ConcordiaChange *change = &proposal->changes[i];
-
-    NEXUS_PROGRAM_CHECK(nexus_stdio_stdout_write_formatted("%s %s", c_propose_changes[change->kind], change->subject));
-
-    if (change->from != NULL) {
-      NEXUS_PROGRAM_CHECK(nexus_stdio_stdout_write_formatted(" from %s", change->from));
-    }
-
-    if (change->to != NULL) {
-      NEXUS_PROGRAM_CHECK(nexus_stdio_stdout_write_formatted(" to %s", change->to));
-    }
-
-    NEXUS_PROGRAM_CHECK(nexus_stdio_stdout_write_formatted("\n"));
+    NEXUS_PROGRAM_CHECK(nexus_stdio_stdout_write_formatted("%s\n", concordia_change_format(&arena, &proposal->changes[i])));
   }
 
   is_fixed = proposal->status == CPS_UNCHANGED || proposal->status == CPS_PROPOSED;

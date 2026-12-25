@@ -120,7 +120,8 @@ NexusError *saved = concordia_profile_write(&path, &profile);
 No override silences a trust or interface check.
 
 A proposal is a changed profile under which every enabled package loads. It
-applies nothing: print its changes, and use its profile if the user accepts them.
+applies nothing: print its changes, each as the sentence of
+`concordia_change_format`, and use its profile if the user accepts them.
 
 ```c
 const ConcordiaProposal *proposal = concordia_proposal_compute(&arena, catalog, &profile, NULL);
