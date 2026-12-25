@@ -125,7 +125,9 @@ NexusError *stopped = concordia_session_stop(session);
 
 A plugin that fails is an issue in `concordia_session_issues_get` and the rest
 load. A plugin that requires `concordia.values` reads patched values through it
-once every plugin has started, and gets NULL while it loads.
+once every plugin has started, and gets NULL while it loads. Stopping the session
+withdraws `concordia.values` and `concordia.hooks` from the loader, so unload
+first any plugin of your own that requires one of them.
 
 A plugin extends another through `concordia.hooks`. The owner lists a hook point
 under `declares` in its manifest and declares it, with its own function, while it

@@ -59,7 +59,7 @@ static void c_session_hook_refuse(ConcordiaSession *session, const char *point, 
   ConcordiaIssue issue;
 
   nexus_memory_bytes_clear(&issue, NEXUS_SIZEOF(issue));
-  issue.kind       = CIK_LOAD_FAILED;
+  issue.kind       = CIK_HOOK_REFUSED;
   issue.is_warning = TRUE;
   issue.package    = session->entries[session->starting].package->identifier;
   issue.other      = nexus_data_arena_text_copy(&session->arena, point, nexus_strings_string_length_get(point));
@@ -207,8 +207,8 @@ static void c_session_replacements_report(ConcordiaSession *session) {
 }
 
 /*
-Summary: offers on the loader what a session offers its plugins. The one place
-  that does, so that what is offered can be withdrawn.
+Summary: offers on the loader what a session offers its plugins. What is
+  offered here is withdrawn below.
 */
 static void c_session_interfaces_offer(ConcordiaSession *session) {
   ConcordiaValues values;
@@ -223,6 +223,12 @@ static void c_session_interfaces_offer(ConcordiaSession *session) {
   hooks.hook_add      = c_session_hook_add;
   hooks.point_get     = c_session_point_get;
   PROTEUS_PROVIDE(session->loader, ConcordiaHooks, &hooks);
+}
+
+/* Summary: takes back the offers, whose context is the session that is going. */
+static void c_session_interfaces_withdraw(ConcordiaSession *session) {
+  (void)proteus_plugin_loader_interface_withdraw(session->loader, CONCORDIA_VALUES_IDENTIFIER);
+  (void)proteus_plugin_loader_interface_withdraw(session->loader, CONCORDIA_HOOKS_IDENTIFIER);
 }
 
 /* Summary: TRUE when name is the package's identifier or a name it provides. */
@@ -726,6 +732,7 @@ NexusError *concordia_session_stop(ConcordiaSession *session) {
     c_hooks_forget(&session->hooks, i - 1U);
   }
 
+  c_session_interfaces_withdraw(session);
   nexus_data_arena_release(&session->arena);
   nexus_memory_deallocate(session);
 

@@ -46,14 +46,14 @@ static const CTestSentence c_test_sentences[] = {
     {{CIK_REQUIREMENT_LEFT_OUT, FALSE, FALSE, "a", "b", NULL, 0U, NULL, NULL, NULL, "b"}, "Package a was left out because b was left out."},
     {{CIK_REQUIREMENT_LEFT_OUT, FALSE, FALSE, "a", NULL, NULL, 0U, NULL, NULL, NULL, "c"}, "Package a was left out because c was left out."},
     {{CIK_LOAD_FAILED, FALSE, FALSE, "a", NULL, NULL, 0U, NULL, NULL, "it refused to start", NULL}, "Package a failed to load: it refused to start."},
-    {{CIK_LOAD_FAILED, TRUE, FALSE, "a", "combat.damage", NULL, 0U, NULL, NULL, "no such point is declared", NULL},
+    {{CIK_HOOK_REFUSED, TRUE, FALSE, "a", "combat.damage", NULL, 0U, NULL, NULL, "no such point is declared", NULL},
      "Package a has a hook that was not added, on combat.damage: no such point is declared."}};
 
 /* Summary: nothing silences a trust, manifest, load or interface problem, or one that no override addresses. */
 static void c_test_unsilenced(void) {
   static const ConcordiaIssueKind kinds[] = {CIK_REJECTED_MANIFEST, CIK_UNTRUSTED,     CIK_DUPLICATE,           CIK_MISSING_REQUIREMENT,
                                              CIK_FIELD_SET_TWICE,   CIK_INVALID_PATCH, CIK_HOOK_REPLACED_TWICE, CIK_REQUIREMENT_LEFT_OUT,
-                                             CIK_LOAD_FAILED};
+                                             CIK_LOAD_FAILED,       CIK_HOOK_REFUSED};
   ConcordiaOverride               override;
   ConcordiaIssue                  issue;
   uint32                          i;
@@ -73,7 +73,7 @@ static void c_test_unsilenced(void) {
 int main(void) {
   NexusDataArena arena;
   const char    *sentence;
-  boolean        is_covered[CIK_LOAD_FAILED + 1] = {FALSE};
+  boolean        is_covered[CIK_HOOK_REFUSED + 1] = {FALSE};
   uint32         i;
 
   nexus_data_arena_initialize(&arena);
@@ -87,7 +87,7 @@ int main(void) {
     }
   }
 
-  for (i = 0U; i <= (uint32)CIK_LOAD_FAILED; i++) {
+  for (i = 0U; i <= (uint32)CIK_HOOK_REFUSED; i++) {
     C_TEST_REQUIRE(is_covered[i]);
   }
 

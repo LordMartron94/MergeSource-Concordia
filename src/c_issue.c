@@ -116,13 +116,10 @@ const char *concordia_issue_format(NexusDataArena *arena, const ConcordiaIssue *
 
     break;
   case CIK_LOAD_FAILED:
-    /* A warning is about a package that loaded: one of its hooks, on the point in other. */
-    if (issue->is_warning) {
-      c_issue_append_check(nexus_strings_string_builder_append_formatted(&builder, C_ISSUE_HOOK_REFUSED, other));
-    } else {
-      c_issue_append_check(nexus_strings_string_builder_append(&builder, C_ISSUE_LOAD));
-    }
-
+    c_issue_append_check(nexus_strings_string_builder_append(&builder, C_ISSUE_LOAD));
+    break;
+  case CIK_HOOK_REFUSED:
+    c_issue_append_check(nexus_strings_string_builder_append_formatted(&builder, C_ISSUE_HOOK_REFUSED, other));
     break;
   default:
     NEXUS_PROGRAM_PANIC("unknown ConcordiaIssueKind %u", (uint32)issue->kind);
@@ -189,6 +186,7 @@ boolean concordia_issue_override_get(const ConcordiaIssue *issue, ConcordiaOverr
   case CIK_HOOK_REPLACED_TWICE:
   case CIK_REQUIREMENT_LEFT_OUT:
   case CIK_LOAD_FAILED:
+  case CIK_HOOK_REFUSED:
     return FALSE;
   default:
     NEXUS_PROGRAM_PANIC("unknown ConcordiaIssueKind %u", (uint32)issue->kind);

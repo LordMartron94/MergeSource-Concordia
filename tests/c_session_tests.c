@@ -726,7 +726,7 @@ static void c_test_hook_undeclared(const CTestHost *host, const NexusPath *root)
 
   if (issues.count == 1U) {
     issue = &issues.items[0];
-    C_TEST_REQUIRE(issue->kind == CIK_LOAD_FAILED && issue->is_warning);
+    C_TEST_REQUIRE(issue->kind == CIK_HOOK_REFUSED && issue->is_warning);
     C_TEST_REQUIRE(nexus_strings_string_equals(concordia_issue_format(&run.arena, issue),
                                                "Package first has a hook that was not added, on " C_TEST_POINT ": no such point is declared."));
   }
@@ -869,6 +869,10 @@ static void c_test_hook_unlisted(const CTestHost *host, const NexusPath *root) {
       c_test_failure_report(__FILE__, cases[i].line, cases[i].scenario);
     }
 
+    if (issues.count == 1U && (issues.items[0].kind != CIK_HOOK_REFUSED || !issues.items[0].is_warning)) {
+      c_test_failure_report(__FILE__, cases[i].line, cases[i].scenario);
+    }
+
     c_test_detail_expect(issues, 0U, cases[i].detail, cases[i].line);
     c_test_succeed(concordia_session_stop(session));
     c_test_run_destroy(&run);
@@ -892,6 +896,59 @@ static void c_test_hook_taken(const CTestHost *host, const NexusPath *root) {
   C_TEST_REQUIRE(!CTestChain_hook_late(&run.chain));
   C_TEST_REQUIRE(c_test_run_damage(&run, session, "owner") == 1);
   c_test_succeed(concordia_session_stop(session));
+  c_test_run_destroy(&run);
+}
+
+/* Summary: a loader given the plugin of a written package refuses it for a missing interface. */
+static void c_test_offer_missing_expect(PPluginLoader *loader, const NexusPath *directory, int line) {
+  NexusPath   binary = c_test_path(directory, C_TEST_BINARY);
+  PPlugin    *plugin = NULL;
+  NexusError *error  = proteus_plugin_loader_plugin_load(loader, &binary, &plugin);
+
+  if (error->code != GLOBAL_PROTEUS_LIBRARY_MISSING_INTERFACE) {
+    c_test_failure_report(__FILE__, line, error->message);
+  }
+
+  if (plugin != NULL) {
+    c_test_succeed(proteus_plugin_loader_plugin_destroy(loader, plugin));
+  }
+}
+
+/*
+Summary: a session that stopped, or that failed to start, no longer offers
+  concordia.values and concordia.hooks on the loader, and the next one offers
+  them again.
+*/
+static void c_test_offers_withdrawn(const CTestHost *host, const NexusPath *root) {
+  NexusPath         directory = c_test_path(root, "withdrawn");
+  NexusPath         reader;
+  NexusPath         owner;
+  ConcordiaSession *session;
+  CTestRun          run;
+  uint32            i;
+
+  c_test_run_create(host, &run, c_test_open_loader_create(host));
+  reader = c_test_run_package(host, &run, &directory, "reader", C_TEST_PLUGIN_READER, "");
+  owner  = c_test_run_package(host, &run, &directory, "owner", C_TEST_PLUGIN_OWNER, C_TEST_DECLARES);
+
+  for (i = 0U; i < 2U; i++) {
+    session = c_test_run_start(&run, NULL);
+    C_TEST_REQUIRE(concordia_session_issues_get(session).count == 0U);
+    C_TEST_REQUIRE(concordia_session_plugin_get(session, "reader") != NULL);
+    C_TEST_REQUIRE(concordia_session_plugin_get(session, "owner") != NULL);
+    c_test_succeed(concordia_session_stop(session));
+    c_test_offer_missing_expect(run.loader, &reader, __LINE__);
+    c_test_offer_missing_expect(run.loader, &owner, __LINE__);
+  }
+
+  /* A directory is no journal file, so this start fails. */
+  session = NULL;
+  C_TEST_REQUIRE(
+      concordia_session_start(run.catalog, concordia_plan_compute(&run.arena, run.catalog, &run.profile), run.loader, &directory, &session)->code !=
+      GLOBAL_NEXUS_ERROR_SUCCESS);
+  C_TEST_REQUIRE(session == NULL);
+  c_test_offer_missing_expect(run.loader, &reader, __LINE__);
+  c_test_offer_missing_expect(run.loader, &owner, __LINE__);
   c_test_run_destroy(&run);
 }
 
@@ -1011,6 +1068,7 @@ int main(int argc, char **argv) {
   c_test_failure(&host, &root);
   c_test_data(&host, &root);
   c_test_values(&host, &root);
+  c_test_offers_withdrawn(&host, &root);
   c_test_hook_chain(&host, &root);
   c_test_hook_undeclared(&host, &root);
   c_test_hook_unlisted(&host, &root);
