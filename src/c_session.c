@@ -660,7 +660,15 @@ NexusError *concordia_session_start(const ConcordiaCatalog *catalog, const Conco
   NEXUS_PROGRAM_PRECONDITION(catalog != NULL && plan != NULL && loader != NULL && out_session != NULL, "concordia_session_start: NULL argument");
 
   *out_session = NULL;
-  session      = (ConcordiaSession *)nexus_data_arena_allocate(c_catalog_arena_get(catalog), NEXUS_SIZEOF(*session));
+
+  /* One session's stop would withdraw the other's offers, which are by name. */
+  if (proteus_plugin_loader_interface_is_offered(loader, CONCORDIA_VALUES_IDENTIFIER) ||
+      proteus_plugin_loader_interface_is_offered(loader, CONCORDIA_HOOKS_IDENTIFIER)) {
+    return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_CONCORDIA_LIBRARY_LOADER_TAKEN,
+                                       "the loader already offers concordia.values or concordia.hooks, so it takes no session");
+  }
+
+  session = (ConcordiaSession *)nexus_data_arena_allocate(c_catalog_arena_get(catalog), NEXUS_SIZEOF(*session));
   nexus_memory_bytes_clear(session, NEXUS_SIZEOF(*session));
   nexus_data_arena_initialize(&session->arena);
   session->loader      = loader;

@@ -1071,6 +1071,40 @@ static void c_test_offers_withdrawn(const CTestHost *host, const NexusPath *root
   c_test_run_destroy(&run);
 }
 
+/*
+Summary: a second session on a loader is refused while one runs, which keeps the
+  first one's offers; once that stopped the loader takes another.
+*/
+static void c_test_second_session(const CTestHost *host, const NexusPath *root) {
+  NexusPath            directory = c_test_path(root, "second-session");
+  NexusPath            reader;
+  const ConcordiaPlan *plan;
+  ConcordiaSession    *session;
+  ConcordiaSession    *second;
+  PPlugin             *own = NULL;
+  NexusError          *error;
+  CTestRun             run;
+
+  c_test_run_create(host, &run, c_test_open_loader_create(host));
+  reader  = c_test_run_package(host, &run, &directory, "reader", C_TEST_PLUGIN_READER, "");
+  session = c_test_run_start(&run, NULL);
+  plan    = concordia_plan_compute(&run.arena, run.catalog, &run.profile);
+  second  = session;
+  error   = concordia_session_start(run.catalog, plan, run.loader, NULL, &second);
+  C_TEST_REQUIRE(error->code == GLOBAL_CONCORDIA_LIBRARY_LOADER_TAKEN);
+  C_TEST_REQUIRE(second == NULL);
+
+  reader = c_test_path(&reader, C_TEST_BINARY);
+  error  = proteus_plugin_loader_plugin_admit(run.loader, &reader, &own);
+  C_TEST_REQUIRE(error->code == GLOBAL_NEXUS_ERROR_SUCCESS);
+  C_TEST_REQUIRE(proteus_plugin_loader_interface_is_offered(run.loader, CONCORDIA_VALUES_IDENTIFIER));
+  NEXUS_PROGRAM_CHECK(proteus_plugin_loader_plugin_destroy(run.loader, own));
+
+  NEXUS_PROGRAM_CHECK(concordia_session_stop(session));
+  NEXUS_PROGRAM_CHECK(concordia_session_stop(c_test_run_start(&run, NULL)));
+  c_test_run_destroy(&run);
+}
+
 /* Summary: a plugin of a written package, loaded by the application itself and not by a session. */
 static PPlugin *c_test_own_load(CTestRun *run, const NexusPath *directory) {
   NexusPath binary = c_test_path(directory, C_TEST_BINARY);
@@ -1244,6 +1278,7 @@ int main(int argc, char **argv) {
   c_test_data(&host, &root);
   c_test_values(&host, &root);
   c_test_offers_withdrawn(&host, &root);
+  c_test_second_session(&host, &root);
   c_test_tables_after_stop(&host, &root);
   c_test_hook_chain(&host, &root);
   c_test_hook_undeclared(&host, &root);

@@ -155,7 +155,9 @@ package was verified with, so a file changed since it was added fails to load
 until the package is reloaded. A plugin that requires `concordia.values` reads patched values through it
 once every plugin has started, and gets NULL while it loads. A number's `real` is
 always set; its `integer` only when it is written without fraction or exponent. Stopping the session
-withdraws `concordia.values` and `concordia.hooks` from the loader. A plugin of
+withdraws `concordia.values` and `concordia.hooks` from the loader, which
+runs one session at a time: a start on a loader that already offers either is
+refused with `CONCORDIA_LIBRARY_LOADER_TAKEN`. A plugin of
 your own that still holds one gets NULL or FALSE through it, for as long as the
 catalog's arena lives.
 

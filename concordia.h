@@ -37,7 +37,8 @@ Summary: ConcordiaError, what Concordia itself refuses, as
   X(CONCORDIA_LIBRARY_REFUSED_PATCH, 0U, 3U, library, facility)                                                                                      \
   X(CONCORDIA_LIBRARY_UNSEALABLE_FILE, 0U, 4U, library, facility)                                                                                    \
   X(CONCORDIA_LIBRARY_UNKNOWN_PACKAGE, 0U, 5U, library, facility)                                                                                    \
-  X(CONCORDIA_LIBRARY_SEALED_PACKAGE, 0U, 6U, library, facility)
+  X(CONCORDIA_LIBRARY_SEALED_PACKAGE, 0U, 6U, library, facility)                                                                                     \
+  X(CONCORDIA_LIBRARY_LOADER_TAKEN, 0U, 7U, library, facility)
 
 NEXUS_ERROR_FACILITY_DEFINE(ConcordiaError, CONCORDIA_ERROR_LIBRARY_IDENTIFIER, CONCORDIA_ERROR_LIBRARY_SYSTEM_IDENTIFIER,
                             CONCORDIA_LIBRARY_ERROR_LIST)
@@ -721,9 +722,9 @@ Description:
   application itself loaded while they were offered keeps its tables, which stay
   safe while the catalog's arena lives: field_get and point_get give NULL,
   hook_add FALSE and point_declare does nothing. For that each start takes a
-  little of that arena that stays taken. The withdrawal is by name, so it also
-  takes the offers of another
-  session on the same loader: run one at a time, which is not checked.
+  little of that arena that stays taken. A loader runs one session at a time,
+  since the two offers are by name: one that already offers concordia.values
+  or concordia.hooks takes no other session.
   Two packages that replace one hook point are a session issue,
   CIK_HOOK_REPLACED_TWICE, a warning.
   A requirement that a forced order runs against starts later than what requires
@@ -737,7 +738,10 @@ Params:
     once the start has returned. See concordia_journal_read.
   out_session  out
 Errors:
-  A NULL catalog, plan, loader or out_session asserts. Returns an error when
+  A NULL catalog, plan, loader or out_session asserts. Returns
+  CONCORDIA_LIBRARY_LOADER_TAKEN for a loader that already offers
+  concordia.values or concordia.hooks, a session's or the application's own,
+  having done nothing but set *out_session to NULL; and an error when
   the journal cannot be written or a failed plugin cannot be released; the
   plugins started are then stopped and *out_session is NULL. When one of them
   does not unload, the error has that code, holds the first one as its
