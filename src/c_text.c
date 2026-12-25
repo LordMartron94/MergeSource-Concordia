@@ -15,3 +15,11 @@ const char *c_text_join(NexusDataArena *arena, const char *before, const char *m
 
   return joined;
 }
+
+boolean c_text_equals(const char *left, const char *right) {
+  if (left == NULL || right == NULL) {
+    return left == right;
+  }
+
+  return nexus_strings_string_equals(left, right);
+}

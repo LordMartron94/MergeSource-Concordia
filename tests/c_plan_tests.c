@@ -3,35 +3,11 @@
 #include "../concordia.h"
 #include "./c_test.h"
 
-#define C_TEST_SEED          463U
-#define C_TEST_SETS          60U
-#define C_TEST_ORDERS        4U
-#define C_TEST_SET_SIZE      7U
-#define C_TEST_ENABLED_MAX   8U
-#define C_TEST_MANIFEST_SIZE 1024U
-
-/* One package of a set; members is what follows "version" in its manifest, or "". */
-typedef struct CTestPackage {
-  const char *identifier;
-  const char *version;
-  const char *members;
-} CTestPackage;
-
-/* Summary: writes the package into its own directory below root and returns that directory. */
-static NexusPath c_test_package_write(const NexusPath *root, const CTestPackage *package) {
-  char      manifest[C_TEST_MANIFEST_SIZE];
-  char      name[256];
-  NexusPath directory;
-
-  (void)nexus_strings_string_format_with_truncation(name, NEXUS_SIZEOF(name), "%s-%s", package->identifier, package->version);
-  directory = c_test_path(root, name);
-  (void)nexus_strings_string_format_with_truncation(manifest, NEXUS_SIZEOF(manifest),
-                                                    "{\"concordia\":1,\"id\":\"%s\",\"name\":\"N\",\"version\":\"%s\"%s%s}", package->identifier,
-                                                    package->version, package->members[0] == '\0' ? "" : ",", package->members);
-  c_test_file_write(&directory, "concordia.json", manifest);
-
-  return directory;
-}
+#define C_TEST_SEED        463U
+#define C_TEST_SETS        60U
+#define C_TEST_ORDERS      4U
+#define C_TEST_SET_SIZE    7U
+#define C_TEST_ENABLED_MAX 8U
 
 /* Summary: a plan as text: the order as "id@version", then one line per issue. */
 static const char *c_test_plan_describe(NexusDataArena *arena, const ConcordiaCatalog *catalog, const ConcordiaPlan *plan) {
@@ -76,7 +52,7 @@ static void c_test_plan(const NexusPath *root, NexusDataArena *arena, const char
   catalog = concordia_catalog_create(arena);
 
   for (i = 0U; i < package_count; i++) {
-    package_path = c_test_package_write(&directory, &packages[i]);
+    package_path = c_test_members_write(&directory, &packages[i]);
     c_test_succeed(concordia_catalog_package_add(catalog, &package_path, &trust));
   }
 
@@ -383,6 +359,47 @@ static void c_test_exclusive(const NexusPath *root, NexusDataArena *arena) {
   C_TEST_PLAN("used_exclusive", used, three, "y@1.0.0 a@1.0.0\nPackage z is incompatible with y (ui): only one package may provide ui.");
 }
 
+/*
+Summary: a forced order that runs against one provider of a name among several:
+  what then loads is still held against the clashes, and nothing loads whose
+  name no package that loads provides.
+*/
+static void c_test_forced_provider(const NexusPath *root, NexusDataArena *arena) {
+#define C_TEST_B_AGAINST_X                                                                                                                           \
+  "\"requires\":[{\"id\":\"ui\"}],\"incompatibilities\":[{\"id\":\"bx\",\"version\":\"1.0.0\",\"severity\":\"breaks\",\"reason\":\"r\","             \
+  "\"parties\":[{\"id\":\"b\"},{\"id\":\"x\"}]}]"
+  static const CTestPackage       spare[]    = {{"b", "1.0.0", C_TEST_B_AGAINST_X},
+                                                {"p", "1.0.0", "\"provides\":[{\"name\":\"ui\"}]"},
+                                                {"q", "1.0.0", "\"requires\":[{\"id\":\"gone\"}],\"provides\":[{\"name\":\"ui\"}]"},
+                                                {"x", "1.0.0", ""}};
+  static const CTestPackage       circular[] = {{"a", "1.0.0", "\"requires\":[{\"id\":\"b\"}],\"provides\":[{\"name\":\"ui\"}]"},
+                                                {"b", "1.0.0", C_TEST_B_AGAINST_X},
+                                                {"q", "1.0.0", "\"requires\":[{\"id\":\"a\"}],\"provides\":[{\"name\":\"ui\"}]"},
+                                                {"x", "1.0.0", ""}};
+  static const CTestPackage       unmet[]    = {{"b", "1.0.0", "\"requires\":[{\"id\":\"ui\"}]"},
+                                                {"p", "1.0.0", "\"requires\":[{\"id\":\"gone\"}],\"provides\":[{\"name\":\"ui\"}]"},
+                                                {"q", "1.0.0", "\"requires\":[{\"id\":\"gone\"}],\"provides\":[{\"name\":\"ui\"}]"}};
+  static const ConcordiaReference four[]     = {{"b", NULL}, {"p", NULL}, {"q", NULL}, {"x", NULL}};
+  static const ConcordiaReference others[]   = {{"a", NULL}, {"b", NULL}, {"q", NULL}, {"x", NULL}};
+  static const ConcordiaReference three[]    = {{"b", NULL}, {"p", NULL}, {"q", NULL}};
+  static const ConcordiaOverride  p_after[]  = {{COK_ORDER_AFTER, "p", "b"}};
+  static const ConcordiaOverride  a_after[]  = {{COK_ORDER_AFTER, "a", "b"}};
+
+  C_TEST_PLAN_OVERRIDDEN("forced_spare", spare, four, p_after,
+                         "b@1.0.0 p@1.0.0"
+                         "\nPackage q requires gone, which is missing."
+                         "\nPackage x is incompatible with b (bx): r."
+                         "\nPackage b is part of a dependency cycle, which the profile overrides: p, b, p.");
+  C_TEST_PLAN_OVERRIDDEN("forced_circular", circular, others, a_after,
+                         "b@1.0.0 a@1.0.0 q@1.0.0"
+                         "\nPackage x is incompatible with b (bx): r."
+                         "\nPackage b is part of a dependency cycle, which the profile overrides: a, b, a.");
+  C_TEST_PLAN_OVERRIDDEN("forced_nobody", unmet, three, p_after,
+                         "\nPackage p requires gone, which is missing."
+                         "\nPackage q requires gone, which is missing."
+                         "\nPackage b was left out because p was left out.");
+}
+
 /* Summary: of an enabled package and an enabled provider of its identifier, the one enabled later is left out. */
 static void c_test_name_taken(const NexusPath *root, NexusDataArena *arena) {
   static const CTestPackage taken[] = {
@@ -621,7 +638,7 @@ static void c_test_silenced(const NexusPath *root, NexusDataArena *arena) {
     nexus_memory_bytes_clear(&profile, NEXUS_SIZEOF(profile));
 
     for (at = 0U; at < test->package_count; at++) {
-      NexusPath package_path = c_test_package_write(&directory, &test->packages[at]);
+      NexusPath package_path = c_test_members_write(&directory, &test->packages[at]);
 
       c_test_succeed(concordia_catalog_package_add(catalog, &package_path, &trust));
       concordia_profile_enable(arena, &profile, test->packages[at].identifier, NULL);
@@ -732,14 +749,6 @@ static void c_test_ranges(const NexusPath *root, NexusDataArena *arena) {
   }
 }
 
-static uint32 c_test_random(NexusRandomGenerator *generator, uint32 bound) {
-  uint32 value = 0U;
-
-  c_test_succeed(nexus_random_generator_uint32_bounded_get(generator, bound, &value));
-
-  return value;
-}
-
 /* Summary: the numbers 0 to count - 1 in a random order. */
 static void c_test_shuffle(NexusRandomGenerator *generator, uint32 *numbers, uint32 count) {
   uint32 i;
@@ -812,7 +821,7 @@ static void c_test_random_sets(const NexusPath *root, NexusDataArena *arena) {
       package.identifier = names[i];
       package.version    = "1.0.0";
       package.members    = nexus_strings_string_builder_string_get(&builder);
-      directories[i]     = c_test_package_write(&set_directory, &package);
+      directories[i]     = c_test_members_write(&set_directory, &package);
       nexus_strings_string_builder_destroy(&builder);
     }
 
@@ -925,7 +934,7 @@ static void c_test_random_clashes(const NexusPath *root, NexusDataArena *arena) 
       package.identifier = names[i];
       package.version    = "1.0.0";
       package.members    = nexus_strings_string_builder_string_get(&builder);
-      directories[i]     = c_test_package_write(&set_directory, &package);
+      directories[i]     = c_test_members_write(&set_directory, &package);
       nexus_strings_string_builder_destroy(&builder);
     }
 
@@ -1052,7 +1061,7 @@ static void c_test_random_overrides(const NexusPath *root, NexusDataArena *arena
       package.identifier = names[i];
       package.version    = "1.0.0";
       package.members    = nexus_strings_string_builder_string_get(&builder);
-      directory          = c_test_package_write(&set_directory, &package);
+      directory          = c_test_members_write(&set_directory, &package);
       c_test_succeed(concordia_catalog_package_add(catalog, &directory, &trust));
       concordia_profile_enable(arena, &profile, names[i], NULL);
       nexus_strings_string_builder_destroy(&builder);
@@ -1113,6 +1122,7 @@ int main(void) {
   c_test_ignored_version(&root, &arena);
   c_test_ignored_incompatibility(&root, &arena);
   c_test_forced_order(&root, &arena);
+  c_test_forced_provider(&root, &arena);
   c_test_silenced(&root, &arena);
   c_test_random_overrides(&root, &arena);
   c_test_name_taken(&root, &arena);

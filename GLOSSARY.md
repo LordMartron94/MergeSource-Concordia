@@ -43,6 +43,10 @@ _Avoid_: Exception, suppression
 **Plan**:
 The enabled packages that load, in order, with an issue for each problem.
 
+**Proposal**:
+A changed profile under which every enabled package loads, with the list of what it changes. Nothing is applied until the application takes its profile.
+_Avoid_: Fix, solution
+
 **Provided name**:
 A name that packages offer, which another may require in place of one of them. An exclusive name takes one provider.
 _Avoid_: Virtual package, capability

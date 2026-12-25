@@ -28,6 +28,13 @@
 #define C_MEMBER_EXCLUSIVE         "exclusive"
 #define C_MEMBER_PROVIDES          "provides"
 
+#define C_FAULT_NOT_INSTALLED "it is not installed" /* what a profile enables and no catalog has */
+
+/* Why packages cannot load together, as a plan and a proposal both say it. */
+#define C_FAULT_EXCLUSIVE    "only one package may provide "
+#define C_FAULT_NAME_TAKEN   " is both a package and a provided name"
+#define C_FAULT_NAME_VERSION "a provided name takes no version range"
+
 #define C_FORMAT_NUMBER 1 /* of a manifest and of a profile */
 
 #define C_SEVERITY_BREAKS "breaks" /* an incompatibility that leaves a party out */
@@ -92,6 +99,9 @@ extern boolean c_version_range_parse(const char *text, NexusSemanticVersion vers
 
 /* Summary: the three texts as one, in the arena. */
 extern const char *c_text_join(NexusDataArena *arena, const char *before, const char *middle, const char *after);
+
+/* Summary: TRUE when both are NULL or both the same text. */
+extern boolean c_text_equals(const char *left, const char *right);
 
 /*
 Summary: orders elements that begin with a path, or are one, by the path's bytes.
@@ -221,3 +231,24 @@ Summary: verifies a package the application supplies, which has no files: its
   copied into the arena.
 */
 extern void c_package_memory_verify(NexusDataArena *arena, const char *manifest_json, const char *patches_json, CVerification *out_verification);
+
+/* ---- PLAN: the rules of a plan that a proposal holds its choices to ---- */
+
+/* Summary: TRUE when the profile has an override of kind on subject, and on other when that is not NULL. */
+extern boolean c_plan_override_check(const ConcordiaProfile *profile, ConcordiaOverrideKind kind, const char *subject, const char *other);
+
+/*
+Summary: TRUE when the profile ignores the incompatibility at this version. The
+  override's "other" is one version or a range, or NULL for every version. An
+  exclusive name has no version, NULL, so any of the name's overrides takes it.
+*/
+extern boolean c_plan_ignored_check(const ConcordiaProfile *profile, const char *incompatibility, const NexusSemanticVersion *version);
+
+/* Summary: the entry of a package's "provides" for name, or NULL. */
+extern const NexusJson *c_plan_provision_find(const ConcordiaPackage *package, const char *name);
+
+/*
+Summary: TRUE when the package's "resolves" takes the incompatibility at this
+  version. An exclusive name has no version, NULL, so any range takes it.
+*/
+extern boolean c_plan_resolves_check(const ConcordiaPackage *package, const char *incompatibility, const NexusSemanticVersion *version);
