@@ -9,9 +9,10 @@ refuses why.
 So far it seals packages, verifies them into a catalog, loads the user's local
 packages and the application's in-memory ones, reads them again on request,
 plans the load order of the enabled ones, with provided names and
-incompatibilities, starts their plugins through Proteus, words each issue as a
-sentence, saves the user's profile with its overrides, proposes a changed one
-under which everything enabled loads and computes patched data with its history.
+incompatibilities, starts their plugins through Proteus and chains their hooks,
+words each issue as a sentence, saves the user's profile with its overrides,
+proposes a changed one under which everything enabled loads and computes patched
+data with its history.
 
 Linux only, with GCC or Clang.
 
@@ -124,7 +125,17 @@ NexusError *stopped = concordia_session_stop(session);
 
 A plugin that fails is an issue in `concordia_session_issues_get` and the rest
 load. A plugin that requires `concordia.values` reads patched values through it
-once every plugin has started, and gets NULL while it loads. If the process dies
+once every plugin has started, and gets NULL while it loads.
+
+A plugin extends another through `concordia.hooks`. The owner lists a hook point
+under `declares` in its manifest and declares it, with its own function, while it
+loads; it calls the point through `point_get`. A plugin that requires or uses the
+owner lists the point under `hooks` and adds its function with `hook_add`, which
+gives it the next link to call. A plugin later in load order is called first. A
+hook marked `"replaces": true` does not call the next link; of two on one point
+the later wins, and the session warns, naming both.
+
+If the process dies
 while a plugin starts, `concordia_journal_read` names it on the next run. A
 package with a binary is sealed with `concordia_seal`, which records what the
 binary declares; the binary must record the package's identifier and version.

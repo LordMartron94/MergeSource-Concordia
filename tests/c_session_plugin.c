@@ -102,7 +102,7 @@ static int32 c_plugin_hook(int32 value) {
 #  else
   CTestDamage *next = (CTestDamage *)c_plugin_next;
 
-  return next == NULL ? -1 : next(value) * 10 + C_PLUGIN_BUILD;
+  return next == NULL ? -1 : (next(value) * 10) + C_PLUGIN_BUILD;
 #  endif
 }
 #endif

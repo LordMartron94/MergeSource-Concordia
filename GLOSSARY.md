@@ -17,6 +17,13 @@ The binary of a package that has one.
 **Session**:
 One start of a plan: the plugins it loaded and what failed.
 
+**Hook point**:
+A function of one plugin, under a name, that other plugins may hook.
+
+**Hook**:
+A plugin's function in the chain of a hook point, called before the links of plugins earlier in load order. One that replaces does not call them.
+_Avoid_: Patch (which changes data), detour
+
 **Journal**:
 A file that names the plugin that is starting, so that a run that dies says which.
 

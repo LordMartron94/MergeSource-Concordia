@@ -11,9 +11,9 @@ Description:
   what is made from it.
   Built so far: sealing packages, the catalog with local and memory packages,
   reload and its issues, concordia_issue_format, profiles and their overrides,
-  concordia_plan_compute, concordia_trust_loader_apply, sessions, the journal
-  and patched data with its history. The other declarations have no definition
-  yet, so calling one fails to link.
+  concordia_plan_compute, concordia_trust_loader_apply, sessions with their
+  hooks, the journal and patched data with its history. The other declarations
+  have no definition yet, so calling one fails to link.
 Layer: above Nexus, Proteus and Ordo.
 Errors:
   "asserts" in this file means a Nexus precondition: it halts a developer build
@@ -283,6 +283,9 @@ extern NEXUS_NODISCARD NexusError *concordia_package_seal(ProteusRuntime *proteu
 
 /*
 Summary: ConcordiaIssueKind says what is wrong with a package.
+Description:
+  A CIK_LOAD_FAILED that is a warning is about a package that did load: one of
+  its hooks was not added.
 */
 
 typedef enum ConcordiaIssueKind {
@@ -307,7 +310,8 @@ Description:
   package is the package's identifier, or its directory when its manifest gives
   none. other is the second package or the name concerned: the requirement, the
   provided name, or the earlier of two packages that set a field or replace a
-  hook point, of which package is the later. A CIK_MISSING_REQUIREMENT with no
+  hook point, of which package is the later. A CIK_LOAD_FAILED warning has in
+  other the hook point. A CIK_MISSING_REQUIREMENT with no
   other means that package is enabled and not installed. A CIK_CYCLE has in other
   what package requires on the cycle, or NULL when forcing an order cannot
   take it out.
@@ -571,11 +575,14 @@ Description:
   issue, CIK_LOAD_FAILED, and each one that requires it
   CIK_REQUIREMENT_LEFT_OUT; the rest load. A package without a binary has
   nothing to start.
-  The session offers concordia.values on the loader. Once every plugin has
-  started it computes the patched data, which plugins read from then on;
-  field_get gives NULL before that. What it gives is valid until the session is
-  stopped. The loader keeps the offer after that, so load no further plugin
-  that requires concordia.values through it before another session starts.
+  The session offers concordia.values and concordia.hooks on the loader. Once
+  every plugin has started it links the hook chains and computes the patched
+  data, which plugins use from then on; field_get and point_get give NULL
+  before that. What field_get gives is valid until the session is stopped. The
+  loader keeps the offers after that, so load no further plugin that requires
+  either through it before another session starts.
+  Two packages that replace one hook point are a session issue,
+  CIK_HOOK_REPLACED_TWICE, a warning.
   A requirement that a forced order runs against starts later than what requires
   it: that one is started anyway, not connected to it, and stays started when the
   later one fails.
@@ -783,6 +790,13 @@ extern NEXUS_NODISCARD NexusError *concordia_patch_append(const NexusPath *patch
 Concordia offers these to plugins; the context arrives in the table, as with any Proteus interface. A hook point is listed in
 its owner's manifest ("declares") and declared in code before the owner's load returns. A hook is listed in its plugin's
 "hooks"; its owner is required or used, so it starts first. Chains follow load order.
+  A plugin calls point_declare and hook_add from its load. A declaration that the manifest does not list, of a name already
+declared, or made after the start does nothing. hook_add also returns FALSE for a hook the manifest does not list, with the
+same session issue, and after the start, without one.
+  out_next is written when every plugin has started, so it must stay where it is while the plugin is loaded. A hook replaces
+when its manifest entry says so; that is what the warning about two replacements goes by.
+  The points and hooks of a plugin that fails to start or unloads leave their chains with it, so an earlier plugin that calls
+its point while it unloads reaches no unloaded code. A NULL argument asserts.
 */
 
 typedef void ConcordiaFunction(void);
