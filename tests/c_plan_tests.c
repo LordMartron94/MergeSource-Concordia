@@ -340,6 +340,12 @@ static void c_test_exclusive(const NexusPath *root, NexusDataArena *arena) {
                                                {"y", "1.0.0", "\"requires\":[{\"id\":\"gone\"}],\"provides\":[{\"name\":\"ui\",\"exclusive\":true}]"},
                                                {"z", "1.0.0", "\"provides\":[{\"name\":\"ui\"}]"}};
   static const ConcordiaReference three[]   = {{"a", NULL}, {"y", NULL}, {"z", NULL}};
+  static const CTestPackage       lost[]    = {
+      {"a", "1.0.0", "\"requires\":[{\"id\":\"ui\"}]"},
+      {"x", "1.0.0", C_TEST_CLASH("xy", "1.0.0", "breaks", "x", "y")},
+      {"y", "1.0.0", "\"provides\":[{\"name\":\"ui\",\"exclusive\":true}]"},
+      {"z", "1.0.0", "\"provides\":[{\"name\":\"ui\"}]"}};
+  static const ConcordiaReference four[]    = {{"a", NULL}, {"x", NULL}, {"y", NULL}, {"z", NULL}};
   static const CTestPackage       used[]    = {{"a", "1.0.0", "\"uses\":[{\"id\":\"ui\"}]"},
                                                {"y", "1.0.0", "\"provides\":[{\"name\":\"ui\",\"exclusive\":true}]"},
                                                {"z", "1.0.0", "\"provides\":[{\"name\":\"ui\"}]"}};
@@ -361,7 +367,15 @@ static void c_test_exclusive(const NexusPath *root, NexusDataArena *arena) {
   C_TEST_PLAN("lifted", rivals, patched,
               "y@1.0.0 z@1.0.0 a@1.0.0 r@1.0.0"
               "\nPackage y is incompatible with z (ui), resolved by r: only one package may provide ui.");
-  C_TEST_PLAN_OVERRIDDEN("chosen_fails", failing, three, chosen, "z@1.0.0 a@1.0.0\nPackage y requires gone, which is missing.");
+  C_TEST_PLAN_OVERRIDDEN("chosen_fails", failing, three, chosen,
+                         "\nPackage y requires gone, which is missing."
+                         "\nPackage z is incompatible with y (ui): only one package may provide ui."
+                         "\nPackage a was left out because y was left out.");
+  C_TEST_PLAN_OVERRIDDEN("chosen_loses", lost, four, chosen,
+                         "x@1.0.0"
+                         "\nPackage y is incompatible with x (xy): r."
+                         "\nPackage z is incompatible with y (ui): only one package may provide ui."
+                         "\nPackage a was left out because y was left out.");
   C_TEST_PLAN("used_exclusive", used, three, "y@1.0.0 a@1.0.0\nPackage z is incompatible with y (ui): only one package may provide ui.");
 }
 

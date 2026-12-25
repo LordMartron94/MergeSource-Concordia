@@ -422,6 +422,35 @@ static boolean c_plan_node_link(CPlan *plan, uint32 number) {
   return is_available;
 }
 
+/*
+Summary: the package the profile chooses to provide name, or the node count when
+  it chooses none that is enabled and could: one that provides the name, or one
+  that is not installed.
+*/
+static uint32 c_plan_choice_find(const CPlan *plan, const char *name) {
+  uint32 i;
+
+  for (i = 0U; i < plan->node_count; i++) {
+    if (c_profile_override_check(plan->profile, COK_CHOOSE_PROVIDER, name, plan->nodes[i].identifier) &&
+        (plan->nodes[i].package == NULL || c_manifest_provision_find(plan->nodes[i].package, name) != NULL)) {
+      break;
+    }
+  }
+
+  return i;
+}
+
+/*
+Summary: the provider that a requirement of name is said to wait for when none
+  can load: the chosen one of an exclusive name, else the first; the node count
+  when the name has none.
+*/
+static uint32 c_plan_awaited_find(const CPlan *plan, const char *name) {
+  uint32 choice = c_plan_exclusive_check(plan, name) ? c_plan_choice_find(plan, name) : plan->node_count;
+
+  return choice < plan->node_count ? choice : c_plan_provider_find(plan, name, 0U);
+}
+
 /* Summary: the first provider of name that can load and that the profile does not force after node, or the node count. */
 static uint32 c_plan_supplier_find(const CPlan *plan, const char *name, uint32 node, const boolean *is_loadable) {
   uint32 i;
@@ -556,7 +585,7 @@ static void c_plan_needs_link(CPlan *plan, const boolean *is_loadable) {
     }
 
     if (provider == plan->node_count) {
-      provider = c_plan_provider_find(plan, need->name, 0U);
+      provider = c_plan_awaited_find(plan, need->name);
     }
 
     c_plan_requirement_add(plan, provider, need->node);
@@ -584,7 +613,7 @@ static uint32 c_plan_waivers_check(const CPlan *plan, const boolean *is_loadable
     const CPlanNeed *need = &plan->needs[i];
 
     if (is_loadable[need->node] && c_plan_loadable_provider_find(plan, need->name, is_loadable) == plan->node_count) {
-      *out_from = c_plan_provider_find(plan, need->name, 0U);
+      *out_from = c_plan_awaited_find(plan, need->name);
 
       return need->node;
     }
@@ -607,7 +636,7 @@ static uint32 c_plan_unmet_find(const CPlan *plan, uint32 number, const boolean 
     const CPlanNeed *need = &plan->needs[i];
 
     if (need->node == number && c_plan_loadable_provider_find(plan, need->name, is_loadable) == plan->node_count) {
-      return c_plan_provider_find(plan, need->name, 0U);
+      return c_plan_awaited_find(plan, need->name);
     }
   }
 
@@ -847,19 +876,6 @@ static uint32 c_plan_resolver_find(const CPlan *plan, const char *incompatibilit
   return number;
 }
 
-/* Summary: the package the profile chooses to provide name, or the node count when it chooses none that does. */
-static uint32 c_plan_choice_find(const CPlan *plan, const char *name) {
-  uint32 i;
-
-  for (i = c_plan_provider_find(plan, name, 0U); i < plan->node_count; i = c_plan_provider_find(plan, name, i + 1U)) {
-    if (c_profile_override_check(plan->profile, COK_CHOOSE_PROVIDER, name, plan->nodes[i].identifier)) {
-      break;
-    }
-  }
-
-  return i;
-}
-
 /*
 Summary: reports the first package that would load and requires an exclusive name
   of several providers with none chosen and nothing that resolves it, and gives
@@ -913,18 +929,17 @@ static uint32 c_plan_unchosen_report(CPlan *plan, const boolean *is_loadable) {
 }
 
 /*
-Summary: the provider of an exclusive name that the others lose to: the chosen one
-  where it would load, else the one enabled first. The node count when none would.
+Summary: the provider of an exclusive name that the others lose to: the chosen
+  one, whether it loads or not, so that no other takes its place; without a
+  choice the one enabled first of those that would load, or the node count.
 */
 static uint32 c_plan_keeper_find(const CPlan *plan, const char *name, const boolean *is_loadable) {
   uint32 keeper = c_plan_choice_find(plan, name);
   uint32 i;
 
-  if (keeper < plan->node_count && is_loadable[keeper]) {
+  if (keeper < plan->node_count) {
     return keeper;
   }
-
-  keeper = plan->node_count;
 
   for (i = c_plan_provider_find(plan, name, 0U); i < plan->node_count; i = c_plan_provider_find(plan, name, i + 1U)) {
     if (is_loadable[i] && (keeper == plan->node_count || plan->nodes[i].position < plan->nodes[keeper].position)) {
@@ -1092,7 +1107,8 @@ static void c_plan_warnings_report(CPlan *plan, const boolean *is_loadable) {
 
       is_ignored = c_plan_ignored_check(plan->profile, name, NULL);
 
-      if (clash.other == i || (resolver == plan->node_count && !is_ignored) || !c_plan_exclusive_check(plan, name)) {
+      /* With the chosen one left out there is nothing that loads beside it. */
+      if (clash.other == i || (resolver == plan->node_count && !is_ignored) || !c_plan_exclusive_check(plan, name) || !is_loadable[clash.other]) {
         continue;
       }
 

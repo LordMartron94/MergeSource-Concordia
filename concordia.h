@@ -525,7 +525,10 @@ Description:
   provider calls "exclusive" is such an incompatibility among its providers, with
   the name as its identifier and any range resolving it: the one chosen with
   COK_CHOOSE_PROVIDER is kept, else the one enabled first. Without that choice,
-  what requires the name is left out too.
+  what requires the name is left out too. An enabled provider that was chosen
+  and cannot load is not replaced: the other providers are still left out, the
+  name stays unprovided, and what requires it names the chosen one as its cause.
+  A choice that names no enabled provider is no choice.
   No provided name may be the identifier of an installed package: its provider
   is left out, CIK_INCOMPATIBLE with the name in other, also when that package
   is not enabled. When it is enabled after the provider, it is the later of the
