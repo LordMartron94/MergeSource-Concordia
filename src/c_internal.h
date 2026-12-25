@@ -27,6 +27,10 @@
 #define C_MEMBER_INCOMPATIBILITIES "incompatibilities"
 #define C_MEMBER_EXCLUSIVE         "exclusive"
 #define C_MEMBER_PROVIDES          "provides"
+#define C_MEMBER_DECLARES          "declares"
+#define C_MEMBER_HOOKS             "hooks"
+#define C_MEMBER_POINT             "point"
+#define C_MEMBER_REPLACES          "replaces"
 
 #define C_FAULT_NOT_INSTALLED "it is not installed" /* what a profile enables and no catalog has */
 
@@ -198,6 +202,57 @@ typedef struct CPatchOperation {
 
 /* Summary: reads one entry of a patch file. NULL, or what is wrong with its form. */
 extern const char *c_patch_operation_read(NexusDataArena *arena, const NexusJson *entry, CPatchOperation *out_operation);
+
+/* ---- HOOKS: the points and hooks of one session, in the order they arrived ---- */
+
+/* A declared hook point. */
+typedef struct CHookPoint {
+  const char        *name;
+  ConcordiaFunction *original;
+  uint32             entry; /* of the plan, whose plugin declared it */
+} CHookPoint;
+
+/* A hook on a declared point. */
+typedef struct CHook {
+  const char         *point; /* the name of its point */
+  ConcordiaFunction  *hook;
+  ConcordiaFunction **out_next; /* the plugin's, which receives the next link */
+
+  uint32  entry;          /* of the plan, whose plugin added it */
+  boolean is_replacement; /* what the manifest says of it */
+} CHook;
+
+/* A zeroed one is empty. */
+typedef struct CHooks {
+  CHookPoint *points;
+  uint32      point_count;
+  uint32      point_capacity;
+
+  CHook *items;
+  uint32 count;
+  uint32 capacity;
+} CHooks;
+
+/* Summary: the point of that name, or NULL. */
+extern const CHookPoint *c_hooks_point_find(const CHooks *hooks, const char *name);
+
+/* Summary: appends a copy of point, whose name outlives hooks. */
+extern void c_hooks_point_add(NexusDataArena *arena, CHooks *hooks, const CHookPoint *point);
+
+/* Summary: appends a copy of hook, whose point is declared. */
+extern void c_hooks_add(NexusDataArena *arena, CHooks *hooks, const CHook *hook);
+
+/* Summary: gives each hook its next link: the hook added before it on its point, or the original. */
+extern void c_hooks_link(const CHooks *hooks);
+
+/* Summary: the head of a point's chain, the last hook added or else the original; NULL for an undeclared point. */
+extern ConcordiaFunction *c_hooks_head_get(const CHooks *hooks, const char *name);
+
+/*
+Summary: drops what entry number and later ones added. Entries arrive in plan
+  order and leave in reverse, so these are the last.
+*/
+extern void c_hooks_forget(CHooks *hooks, uint32 entry);
 
 /* ---- SESSION ---- */
 

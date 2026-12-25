@@ -22,6 +22,7 @@
 #define C_ISSUE_LEFT_OUT        "was left out because %s was left out"
 #define C_ISSUE_ROOT            ", starting with %s"
 #define C_ISSUE_LOAD            "failed to load"
+#define C_ISSUE_HOOK_REFUSED    "has a hook that was not added, on %s"
 #define C_ISSUE_INCOMPATIBILITY " (%s)"
 #define C_ISSUE_RESOLVER        ", resolved by %s"
 #define C_ISSUE_OVERRIDDEN      ", which the profile overrides"
@@ -115,7 +116,13 @@ const char *concordia_issue_format(NexusDataArena *arena, const ConcordiaIssue *
 
     break;
   case CIK_LOAD_FAILED:
-    c_issue_append_check(nexus_strings_string_builder_append(&builder, C_ISSUE_LOAD));
+    /* A warning is about a package that loaded: one of its hooks, on the point in other. */
+    if (issue->is_warning) {
+      c_issue_append_check(nexus_strings_string_builder_append_formatted(&builder, C_ISSUE_HOOK_REFUSED, other));
+    } else {
+      c_issue_append_check(nexus_strings_string_builder_append(&builder, C_ISSUE_LOAD));
+    }
+
     break;
   default:
     NEXUS_PROGRAM_PANIC("unknown ConcordiaIssueKind %u", (uint32)issue->kind);

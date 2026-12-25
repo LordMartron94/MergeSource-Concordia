@@ -18,6 +18,17 @@ PROTEUS_INTERFACE_DEFINE(CTestProbe, "test.probe", 1, 0, C_TEST_PROBE_FUNCTIONS,
 /* Exported by the test program; every test plugin's constructor calls it. */
 extern void c_session_tests_mark(void);
 
+/* The hook point of the hook tests, and the type of its chain. */
+#define C_TEST_POINT "test.damage"
+typedef int32 CTestDamage(int32 value);
+
+/*
+How the host calls the owner of the point: what its chain answers for 1, and
+whether a hook it adds now, after the start, is taken.
+*/
+#define C_TEST_CHAIN_FUNCTIONS(F, I) F(I, int32, damage) F(I, boolean, hook_late)
+PROTEUS_INTERFACE_DEFINE(CTestChain, "test.chain", 1, 0, C_TEST_CHAIN_FUNCTIONS, PROTEUS_NO_TYPES)
+
 /* How the host asks a reader to report one value: its text, or "none". */
 #define C_TEST_READER_FUNCTIONS(F, I) F(I, void, report, const char *, type, const char *, record, const char *, field)
 PROTEUS_INTERFACE_DEFINE(CTestReader, "test.reader", 1, 0, C_TEST_READER_FUNCTIONS, PROTEUS_NO_TYPES)

@@ -207,6 +207,7 @@ typedef struct CTestRun {
   CTestJournal      journal;
   CTestProbe        probe;
   CTestReader       reader;
+  CTestChain        chain;
 
   char       written[512]; /* What the plugins reported, in order. */
   uint_large length;
@@ -244,6 +245,7 @@ static void c_test_run_create(const CTestHost *host, CTestRun *run, PPluginLoade
   PROTEUS_PROVIDE(run->loader, CTestJournal, &run->journal);
   PROTEUS_REQUIRE(run->loader, CTestProbe, NULL, PROTEUS_OPTIONAL);
   PROTEUS_REQUIRE(run->loader, CTestReader, NULL, PROTEUS_OPTIONAL);
+  PROTEUS_REQUIRE(run->loader, CTestChain, NULL, PROTEUS_OPTIONAL);
 }
 
 static void c_test_run_destroy(CTestRun *run) {
@@ -660,6 +662,239 @@ static void c_test_values(const CTestHost *host, const NexusPath *root) {
   c_test_run_destroy(&run);
 }
 
+/* Summary: what the chain of the started owner answers. */
+static int32 c_test_run_damage(CTestRun *run, const ConcordiaSession *session, const char *identifier) {
+  PPlugin *plugin = concordia_session_plugin_get(session, identifier);
+
+  if (plugin == NULL) {
+    return -2;
+  }
+
+  c_test_succeed(PROTEUS_BIND(run->loader, plugin, CTestChain, &run->chain));
+
+  return run->chain.damage == NULL ? -3 : CTestChain_damage(&run->chain);
+}
+
+/* What a package with a hook says of it. */
+#define C_TEST_DECLARES        ",\"declares\":[\"" C_TEST_POINT "\"]"
+#define C_TEST_HOOKS           ",\"hooks\":[{\"point\":\"" C_TEST_POINT "\"}]"
+#define C_TEST_HOOKS_OF(owner) C_TEST_REQUIRES(owner) C_TEST_HOOKS
+
+/* Summary: a hook changes what the owner's chain answers, and the later plugin in load order is called first. */
+static void c_test_hook_chain(const CTestHost *host, const NexusPath *root) {
+  static const char *const names[]   = {"chain", "chain-reordered"};
+  static const char *const members[] = {C_TEST_HOOKS_OF("owner"), C_TEST_HOOKS_OF("owner") ",\"after\":[\"second\"]"};
+  static const int32       answers[] = {123, 132};
+
+  ConcordiaSession *session;
+  NexusPath         directory;
+  CTestRun          run;
+  uint32            i;
+
+  for (i = 0U; i < NEXUS_SIZEOF(members) / NEXUS_SIZEOF(members[0]); i++) {
+    directory = c_test_path(root, names[i]);
+    c_test_run_create(host, &run, NULL);
+    c_test_run_package(host, &run, &directory, "second", C_TEST_PLUGIN_SECOND, C_TEST_HOOKS_OF("owner"));
+    c_test_run_package(host, &run, &directory, "first", C_TEST_PLUGIN_FIRST, members[i]);
+    c_test_run_package(host, &run, &directory, "owner", C_TEST_PLUGIN_OWNER, C_TEST_DECLARES);
+    session = c_test_run_start(&run, NULL);
+    C_TEST_REQUIRE(concordia_session_issues_get(session).count == 0U);
+    C_TEST_REQUIRE(c_test_run_damage(&run, session, "owner") == answers[i]);
+    c_test_succeed(concordia_session_stop(session));
+    c_test_run_destroy(&run);
+  }
+}
+
+/*
+Summary: a hook on a point that nothing declared is refused, which is a warning
+  about its package; the package still loads.
+*/
+static void c_test_hook_undeclared(const CTestHost *host, const NexusPath *root) {
+  NexusPath             directory = c_test_path(root, "hook-undeclared");
+  const ConcordiaIssue *issue;
+  ConcordiaSession     *session;
+  ConcordiaIssues       issues;
+  CTestRun              run;
+
+  c_test_run_create(host, &run, NULL);
+  c_test_run_package(host, &run, &directory, "first", C_TEST_PLUGIN_FIRST, C_TEST_HOOKS);
+  session = c_test_run_start(&run, NULL);
+  c_test_run_written_expect(&run, "first+ no ", __LINE__);
+  C_TEST_REQUIRE(concordia_session_plugin_get(session, "first") != NULL);
+  issues = concordia_session_issues_get(session);
+  C_TEST_REQUIRE(issues.count == 1U);
+
+  if (issues.count == 1U) {
+    issue = &issues.items[0];
+    C_TEST_REQUIRE(issue->kind == CIK_LOAD_FAILED && issue->is_warning);
+    C_TEST_REQUIRE(nexus_strings_string_equals(concordia_issue_format(&run.arena, issue),
+                                               "Package first has a hook that was not added, on " C_TEST_POINT ": no such point is declared."));
+  }
+
+  c_test_succeed(concordia_session_stop(session));
+  c_test_run_destroy(&run);
+}
+
+#define C_TEST_REPLACES_OF(owner) C_TEST_REQUIRES(owner) ",\"hooks\":[{\"point\":\"" C_TEST_POINT "\",\"replaces\":true}]"
+
+/*
+Summary: a replacement answers in place of the links before it, and a later hook
+  still runs around it. Of two replacements the later wins, with a warning that
+  names both packages.
+*/
+static void c_test_hook_replacement(const CTestHost *host, const NexusPath *root) {
+  NexusPath             directory = c_test_path(root, "hook-replaced");
+  const ConcordiaIssue *issue;
+  ConcordiaSession     *session;
+  ConcordiaIssues       issues;
+  CTestRun              run;
+
+  c_test_run_create(host, &run, NULL);
+  c_test_run_package(host, &run, &directory, "owner", C_TEST_PLUGIN_OWNER, C_TEST_DECLARES);
+  c_test_run_package(host, &run, &directory, "first", C_TEST_PLUGIN_FIRST, C_TEST_HOOKS_OF("owner"));
+  c_test_run_package(host, &run, &directory, "replacer", C_TEST_PLUGIN_REPLACER, C_TEST_REPLACES_OF("owner"));
+  c_test_run_package(host, &run, &directory, "second", C_TEST_PLUGIN_SECOND, C_TEST_HOOKS_OF("owner"));
+  session = c_test_run_start(&run, NULL);
+  C_TEST_REQUIRE(concordia_session_issues_get(session).count == 0U);
+  C_TEST_REQUIRE(c_test_run_damage(&run, session, "owner") == 43);
+  c_test_succeed(concordia_session_stop(session));
+  c_test_run_destroy(&run);
+
+  directory = c_test_path(root, "hook-replaced-twice");
+  c_test_run_create(host, &run, NULL);
+  c_test_run_package(host, &run, &directory, "owner", C_TEST_PLUGIN_OWNER, C_TEST_DECLARES);
+  c_test_run_package(host, &run, &directory, "replacer", C_TEST_PLUGIN_REPLACER, C_TEST_REPLACES_OF("owner"));
+  c_test_run_package(host, &run, &directory, "usurper", C_TEST_PLUGIN_USURPER, C_TEST_REPLACES_OF("owner"));
+  session = c_test_run_start(&run, NULL);
+  C_TEST_REQUIRE(c_test_run_damage(&run, session, "owner") == 5);
+  issues = concordia_session_issues_get(session);
+  C_TEST_REQUIRE(issues.count == 1U);
+
+  if (issues.count == 1U) {
+    issue = &issues.items[0];
+    C_TEST_REQUIRE(issue->kind == CIK_HOOK_REPLACED_TWICE && issue->is_warning);
+    C_TEST_REQUIRE(nexus_strings_string_equals(concordia_issue_format(&run.arena, issue),
+                                               "Package usurper replaces a hook point that replacer also replaces: " C_TEST_POINT "."));
+  }
+
+  c_test_succeed(concordia_session_stop(session));
+  c_test_run_destroy(&run);
+}
+
+/* Summary: a plugin that fails to start leaves no point and no hook behind. */
+static void c_test_hook_failure(const CTestHost *host, const NexusPath *root) {
+  NexusPath         directory = c_test_path(root, "hook-failed");
+  ConcordiaSession *session;
+  ConcordiaIssues   issues;
+  CTestRun          run;
+
+  c_test_run_create(host, &run, NULL);
+  c_test_run_package(host, &run, &directory, "owner", C_TEST_PLUGIN_OWNER, C_TEST_DECLARES);
+  c_test_run_package(host, &run, &directory, "broken", C_TEST_PLUGIN_BROKEN, C_TEST_REPLACES_OF("owner"));
+  c_test_run_package(host, &run, &directory, "replacer", C_TEST_PLUGIN_REPLACER, C_TEST_REPLACES_OF("owner"));
+  c_test_run_package(host, &run, &directory, "second", C_TEST_PLUGIN_SECOND, C_TEST_HOOKS_OF("owner"));
+  session = c_test_run_start(&run, NULL);
+  issues  = concordia_session_issues_get(session);
+  C_TEST_REQUIRE(issues.count == 1U);
+  c_test_issue_expect(issues, 0U, CIK_LOAD_FAILED, "broken", NULL, NULL, __LINE__);
+  C_TEST_REQUIRE(c_test_run_damage(&run, session, "owner") == 43);
+  c_test_succeed(concordia_session_stop(session));
+  c_test_run_destroy(&run);
+
+  directory = c_test_path(root, "owner-failed");
+  c_test_run_create(host, &run, NULL);
+  c_test_run_package(host, &run, &directory, "fallen", C_TEST_PLUGIN_FALLEN, C_TEST_DECLARES);
+  c_test_run_package(host, &run, &directory, "owner", C_TEST_PLUGIN_OWNER, C_TEST_DECLARES);
+  c_test_run_package(host, &run, &directory, "first", C_TEST_PLUGIN_FIRST, C_TEST_HOOKS_OF("owner"));
+  session = c_test_run_start(&run, NULL);
+  C_TEST_REQUIRE(concordia_session_issues_get(session).count == 1U);
+  C_TEST_REQUIRE(c_test_run_damage(&run, session, "owner") == 12);
+  c_test_succeed(concordia_session_stop(session));
+  c_test_run_destroy(&run);
+}
+
+/*
+Summary: a chain loses a plugin's hooks as that plugin unloads, so an owner
+  that calls its point while it unloads reaches no unloaded code.
+*/
+static void c_test_hook_stop(const CTestHost *host, const NexusPath *root) {
+  NexusPath         directory = c_test_path(root, "hook-stop");
+  ConcordiaSession *session;
+  CTestRun          run;
+
+  c_test_run_create(host, &run, NULL);
+  c_test_run_package(host, &run, &directory, "owner", C_TEST_PLUGIN_OWNER, C_TEST_DECLARES);
+  c_test_run_package(host, &run, &directory, "first", C_TEST_PLUGIN_FIRST, C_TEST_HOOKS_OF("owner"));
+  c_test_run_package(host, &run, &directory, "second", C_TEST_PLUGIN_SECOND, C_TEST_HOOKS_OF("owner"));
+  session    = c_test_run_start(&run, NULL);
+  run.length = 0U;
+  nexus_memory_bytes_clear(run.written, NEXUS_SIZEOF(run.written));
+  c_test_succeed(concordia_session_stop(session));
+  c_test_run_written_expect(&run, "second- first- original owner- ", __LINE__);
+  c_test_run_destroy(&run);
+}
+
+/* How a manifest or the moment keeps a point or a hook from being taken. */
+typedef struct CTestUnlisted {
+  const char *scenario;
+  const char *owner; /* what the owner's manifest says */
+  const char *hooker;
+  const char *detail; /* of the one issue */
+  int32       answer; /* of the owner's chain */
+  int         line;
+} CTestUnlisted;
+
+/* Summary: a point is declared and a hook added only as their manifests list them. */
+static void c_test_hook_unlisted(const CTestHost *host, const NexusPath *root) {
+  static const CTestUnlisted cases[] = {
+      {"hook-unlisted", C_TEST_DECLARES, C_TEST_REQUIRES("owner"), "its manifest lists no hook on this point", 1, __LINE__},
+      {"point-unlisted", "", C_TEST_HOOKS_OF("owner"), "no such point is declared", -1, __LINE__}};
+
+  ConcordiaSession *session;
+  ConcordiaIssues   issues;
+  NexusPath         directory;
+  CTestRun          run;
+  uint32            i;
+
+  for (i = 0U; i < NEXUS_SIZEOF(cases) / NEXUS_SIZEOF(cases[0]); i++) {
+    directory = c_test_path(root, cases[i].scenario);
+    c_test_run_create(host, &run, NULL);
+    c_test_run_package(host, &run, &directory, "owner", C_TEST_PLUGIN_OWNER, cases[i].owner);
+    c_test_run_package(host, &run, &directory, "first", C_TEST_PLUGIN_FIRST, cases[i].hooker);
+    session = c_test_run_start(&run, NULL);
+    c_test_run_written_expect(&run, "owner+ unready first+ no ", cases[i].line);
+    issues = concordia_session_issues_get(session);
+
+    if (issues.count != 1U || c_test_run_damage(&run, session, "owner") != cases[i].answer) {
+      c_test_failure_report(__FILE__, cases[i].line, cases[i].scenario);
+    }
+
+    c_test_detail_expect(issues, 0U, cases[i].detail, cases[i].line);
+    c_test_succeed(concordia_session_stop(session));
+    c_test_run_destroy(&run);
+  }
+}
+
+/*
+Summary: a point keeps the function of the package that declared it first, and a
+  hook added once every plugin has started is refused.
+*/
+static void c_test_hook_taken(const CTestHost *host, const NexusPath *root) {
+  NexusPath         directory = c_test_path(root, "hook-taken");
+  ConcordiaSession *session;
+  CTestRun          run;
+
+  c_test_run_create(host, &run, NULL);
+  c_test_run_package(host, &run, &directory, "owner", C_TEST_PLUGIN_OWNER, C_TEST_DECLARES);
+  c_test_run_package(host, &run, &directory, "rival", C_TEST_PLUGIN_RIVAL, C_TEST_REQUIRES("owner") C_TEST_DECLARES);
+  session = c_test_run_start(&run, NULL);
+  C_TEST_REQUIRE(c_test_run_damage(&run, session, "rival") == 1);
+  C_TEST_REQUIRE(!CTestChain_hook_late(&run.chain));
+  C_TEST_REQUIRE(c_test_run_damage(&run, session, "owner") == 1);
+  c_test_succeed(concordia_session_stop(session));
+  c_test_run_destroy(&run);
+}
+
 /* Summary: the loader trusts a binary's hash only for as long as its admission takes. */
 static void c_test_hash_trust(const CTestHost *host, const NexusPath *root) {
   static const byte other[NEXUS_HASH_SHA256_SIZE] = {7U};
@@ -776,6 +1011,13 @@ int main(int argc, char **argv) {
   c_test_failure(&host, &root);
   c_test_data(&host, &root);
   c_test_values(&host, &root);
+  c_test_hook_chain(&host, &root);
+  c_test_hook_undeclared(&host, &root);
+  c_test_hook_unlisted(&host, &root);
+  c_test_hook_taken(&host, &root);
+  c_test_hook_replacement(&host, &root);
+  c_test_hook_failure(&host, &root);
+  c_test_hook_stop(&host, &root);
   c_test_mismatches(&host, &root);
   c_test_hash_trust(&host, &root);
   c_test_journal(&host, &root);
