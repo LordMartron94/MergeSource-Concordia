@@ -18,6 +18,7 @@ Errors:
 
 #include <nexus.h>
 #include <proteus.h>
+#include <proteus_plugin_api.h>
 
 /* ---------------------------------------------------------------------------- */
 /* PACKAGES                                                                     */
@@ -74,7 +75,7 @@ Ownership: identifiers is borrowed for the call that reads the signer.
 */
 typedef struct ConcordiaSigner {
   byte        public_key[NEXUS_SIGNATURE_ED25519_PUBLIC_KEY_SIZE];
-  const char *identifiers; /* exact identifier or namespace, matched as Proteus matches a trusted signer's */
+  const char *identifiers; /* an identifier or namespace, read as Proteus reads a signer's */
 } ConcordiaSigner;
 
 /*
@@ -144,8 +145,10 @@ Description:
   without allow_unsigned, a file that differs from its hash, is missing or is
   not listed, a link or a special file in the directory, a path that leaves it,
   and a second copy of an identifier and version (the first added is kept).
+  A package whose tree goes deeper than a path can name is refused too.
   What was verified is kept: a later change to the files does not change what
-  the catalog holds.
+  the catalog holds. A binary is the one file read again, when a session starts
+  it, and only as verified: a changed one fails to load until a reload.
 Params:
   directory  borrowed; may itself be a link to the package
   trust      borrowed
@@ -184,6 +187,7 @@ extern NEXUS_NODISCARD NexusError *concordia_catalog_memory_add(ConcordiaCatalog
 /*
 Summary: concordia_catalog_package_count counts the added packages.
 Returns: the count.
+Ownership: catalog is borrowed for the call.
 Errors: a NULL catalog asserts.
 */
 extern uint32 concordia_catalog_package_count(const ConcordiaCatalog *catalog);
@@ -191,6 +195,7 @@ extern uint32 concordia_catalog_package_count(const ConcordiaCatalog *catalog);
 Summary: concordia_catalog_package_get gives a package by its place in the order
   of adding.
 Returns: the package, at the same address for the arena's life.
+Ownership: the catalog's; it lives in the arena.
 Errors: a NULL catalog or an index out of range asserts.
 */
 extern const ConcordiaPackage *concordia_catalog_package_get(const ConcordiaCatalog *catalog, uint32 index);
@@ -200,6 +205,7 @@ Summary: concordia_catalog_package_find finds a package by identifier and
   version.
 Returns: the newest installed version when version is NULL, and NULL when there
   is none, also for a version that is not three numbers.
+Ownership: the package is the catalog's; the arguments are borrowed for the call.
 Errors: a NULL catalog or identifier asserts.
 */
 extern const ConcordiaPackage *concordia_catalog_package_find(const ConcordiaCatalog *catalog, const char *identifier, const char *version);
@@ -263,14 +269,17 @@ Params:
   proteus      may be NULL for a content-only package
   directory    borrowed
   private_key  the signer's 32-byte seed; borrowed
+Ownership: everything given is borrowed for the call.
 Errors:
   A NULL directory or private_key asserts. Returns
   NEXUS_JSON_ERROR_REFUSED for a manifest that concordia_catalog_package_add
   would reject, for a binary of another identifier or version and for a binary
   without a proteus, NEXUS_FILESYSTEM_ERROR_NOT_REGULAR_FILE for a link or a
   special file in the directory, Proteus's error for a binary it does not
-  admit, and an OS error for I/O. Nothing is written when the package is
-  refused.
+  admit, NEXUS_FILESYSTEM_ERROR_PATH_TOO_LONG for a tree too deep to name, and
+  an OS error for I/O. Nothing is written when the package is refused. When the
+  signature cannot be written, the manifest that was there is put back; a
+  process that dies between the two writes leaves a package that is refused.
 */
 extern NEXUS_NODISCARD NexusError *concordia_package_seal(ProteusRuntime *proteus, const NexusPath *directory,
                                                           const byte private_key[NEXUS_SIGNATURE_ED25519_PRIVATE_KEY_SIZE]);
@@ -282,7 +291,6 @@ extern NEXUS_NODISCARD NexusError *concordia_package_seal(ProteusRuntime *proteu
 /*
 Summary: ConcordiaIssueKind says what is wrong with a package.
 */
-
 typedef enum ConcordiaIssueKind {
   CIK_REJECTED_MANIFEST,
   CIK_UNTRUSTED,
@@ -307,11 +315,11 @@ Description:
   package is the package's identifier, or its directory when its manifest gives
   none. other is the second package or the name concerned: the requirement, the
   provided name, or the earlier of two packages that set a field or replace a
-  hook point, of which package is the later. A CIK_HOOK_REFUSED has in other
-  the hook point. A CIK_MISSING_REQUIREMENT with no
-  other means that package is enabled and not installed. A CIK_CYCLE has in other
-  what package requires on the cycle, or NULL when forcing an order cannot
-  take it out.
+  hook point, of which package is the later. A CIK_HOOK_REFUSED and a
+  CIK_HOOK_POINT_REFUSED have in other the hook point. A CIK_MISSING_REQUIREMENT
+  with no other means that package is enabled and not installed. A CIK_CYCLE has
+  in other what package requires on the cycle, or NULL when forcing an order
+  cannot take it out.
   is_overridden says that the profile overrode the problem, so it left nothing
   out; is_warning stays what it is without the override.
 */
@@ -340,12 +348,14 @@ typedef struct ConcordiaIssues {
 /*
 Summary: concordia_catalog_issues_get gives every package that is refused.
 Returns: the issues as they are now; a later add does not change the list.
+Ownership: the list is the catalog's; it lives in the arena.
 Errors: a NULL catalog asserts.
 */
 extern ConcordiaIssues concordia_catalog_issues_get(const ConcordiaCatalog *catalog);
 /*
 Summary: concordia_issue_format says an issue as one sentence for a person.
 Returns: the sentence, in the arena.
+Ownership: issue is borrowed for the call.
 Errors: a NULL arena, issue or issue->package and an unknown kind assert or panic.
 */
 extern const char *concordia_issue_format(NexusDataArena *arena, const ConcordiaIssue *issue);
@@ -356,25 +366,38 @@ extern const char *concordia_issue_format(NexusDataArena *arena, const Concordia
 
 /* The user's choices are plain data: a zeroed profile is valid and empty. */
 
+/*
+Summary: ConcordiaReference names one enabled package.
+Ownership: the strings are borrowed by whatever reads the reference.
+*/
 typedef struct ConcordiaReference {
   const char *identifier;
   const char *version; /* NULL: the newest installed */
 } ConcordiaReference;
 
+/* Summary: ConcordiaOverrideKind says which rule of a plan an override changes. */
 typedef enum ConcordiaOverrideKind {
-  COK_IGNORE_INCOMPATIBILITY, /* subject: incompatibility id; other: one version or a range, or NULL for every version */
-  COK_IGNORE_VERSION,         /* subject: package whose requirement's version range is ignored; other: the requirement */
+  COK_IGNORE_INCOMPATIBILITY, /* subject: incompatibility; other: version, range or NULL for all */
+  COK_IGNORE_VERSION,         /* subject: a requiring package; other: what its range refuses */
   COK_IGNORE_RESOLVER,        /* subject: package whose "resolves" is switched off */
   COK_CHOOSE_PROVIDER,        /* subject: provided name; other: package */
   COK_ORDER_AFTER             /* subject loads after other */
 } ConcordiaOverrideKind;
 
+/*
+Summary: ConcordiaOverride is one rule the user changed.
+Ownership: the strings are borrowed by whatever reads the override.
+*/
 typedef struct ConcordiaOverride {
   ConcordiaOverrideKind kind;
   const char           *subject;
   const char           *other;
 } ConcordiaOverride;
 
+/*
+Summary: ConcordiaProfile is what the user enabled and overrode.
+Ownership: the arrays and strings are borrowed by whatever reads the profile.
+*/
 typedef struct ConcordiaProfile {
   const char               *name;
   const ConcordiaReference *enabled;
@@ -415,22 +438,41 @@ Errors: a NULL argument, a reference without an identifier and an override
 extern NEXUS_NODISCARD NexusError *concordia_profile_write(const NexusPath *path, const ConcordiaProfile *profile);
 
 /*
-The four edits copy the arrays and what they are given into the arena and never
-write into an array the profile had, so a copy of the profile made before an
-edit stays as it was. A NULL arena, profile, identifier, override or
-override->subject asserts.
-*/
-/*
 Summary: concordia_profile_enable enables identifier at version, or at the
-  newest installed when version is NULL. Enabling an enabled identifier changes
-  its version.
+  newest installed when version is NULL.
+Description: enabling an enabled identifier changes its version.
+Ownership: what it is given is copied into the arena, and the array the profile
+  had is never written into, so a copy of the profile made before stays as it
+  was.
+Errors: a NULL arena, profile or identifier asserts.
 */
 extern void concordia_profile_enable(NexusDataArena *arena, ConcordiaProfile *profile, const char *identifier, const char *version);
-/* Summary: disables identifier; nothing happens when it is not enabled. */
+/*
+Summary: concordia_profile_disable disables identifier; nothing happens when it
+  is not enabled.
+Ownership: what it is given is copied into the arena, and the array the profile
+  had is never written into, so a copy of the profile made before stays as it
+  was.
+Errors: a NULL arena, profile or identifier asserts.
+*/
 extern void concordia_profile_disable(NexusDataArena *arena, ConcordiaProfile *profile, const char *identifier);
-/* Summary: adds an override; one equal in kind, subject and other is there once. */
+/*
+Summary: concordia_profile_override_add adds an override; one equal in kind,
+  subject and other is there once.
+Ownership: what it is given is copied into the arena, and the array the profile
+  had is never written into, so a copy of the profile made before stays as it
+  was.
+Errors: a NULL arena, profile, override or override->subject asserts.
+*/
 extern void concordia_profile_override_add(NexusDataArena *arena, ConcordiaProfile *profile, const ConcordiaOverride *override);
-/* Summary: removes the override equal in kind, subject and other, if there is one. */
+/*
+Summary: concordia_profile_override_remove removes the override equal in kind,
+  subject and other, if there is one.
+Ownership: what it is given is copied into the arena, and the array the profile
+  had is never written into, so a copy of the profile made before stays as it
+  was.
+Errors: a NULL arena, profile, override or override->subject asserts.
+*/
 extern void concordia_profile_override_remove(NexusDataArena *arena, ConcordiaProfile *profile, const ConcordiaOverride *override);
 /*
 Summary: concordia_issue_override_get gives the override that would silence this
@@ -450,6 +492,10 @@ extern boolean concordia_issue_override_get(const ConcordiaIssue *issue, Concord
 
 /* What loads and in which order. Planning reads nothing further and runs no plugin code. */
 
+/*
+Summary: ConcordiaPlan is what loads, in which order, and why the rest does not.
+Ownership: from concordia_plan_compute; it lives in the arena given there.
+*/
 typedef struct ConcordiaPlan {
   const uint32   *order; /* catalog indices, first to load first */
   uint32          count;
@@ -477,7 +523,10 @@ Description:
   the name as its identifier and any range resolving it: the one chosen with
   COK_CHOOSE_PROVIDER is kept, else the one enabled first. Without that choice,
   what requires the name is left out too. A provided name that is the identifier
-  of a package that would load is the same kind of clash between the two.
+  of a package that would load is the same kind of clash between the two. A
+  provided name that is the identifier of a package installed and not enabled is
+  a CIK_INCOMPATIBLE warning about the provider, which loads.
+  A package that provides a name it requires itself meets that requirement.
   COK_IGNORE_VERSION accepts the version there is for one requirement or use.
   COK_IGNORE_INCOMPATIBILITY lets every party of an incompatibility, or of an
   exclusive name, load. Each is reported with is_overridden.
@@ -501,8 +550,9 @@ extern const ConcordiaPlan *concordia_plan_compute(NexusDataArena *arena, const 
 /* PROPOSAL                                                                     */
 /* ---------------------------------------------------------------------------- */
 
-/* A changed profile under which everything holds, chosen by Ordo's solver. Never applied by itself. */
+/* A changed profile under which everything holds, chosen by Ordo's solver. It is never applied. */
 
+/* Summary: ConcordiaProposalStatus says whether there is a profile that holds. */
 typedef enum ConcordiaProposalStatus {
   CPS_UNCHANGED, /* the profile already holds */
   CPS_PROPOSED,
@@ -510,6 +560,7 @@ typedef enum ConcordiaProposalStatus {
   CPS_GAVE_UP     /* the step limit was reached */
 } ConcordiaProposalStatus;
 
+/* Summary: ConcordiaChangeKind says what one change of a proposal does. */
 typedef enum ConcordiaChangeKind {
   CCK_ENABLE,
   CCK_DISABLE,
@@ -518,6 +569,11 @@ typedef enum ConcordiaChangeKind {
   CCK_OVERRIDE
 } ConcordiaChangeKind;
 
+/*
+Summary: ConcordiaChange is one difference between a proposed profile and the
+  given one.
+Ownership: the strings are the proposal's.
+*/
 typedef struct ConcordiaChange {
   ConcordiaChangeKind kind;
   const char         *subject;
@@ -529,11 +585,16 @@ typedef struct ConcordiaChange {
 #define CONCORDIA_PROPOSE_DISABLE 0x1U
 #define CONCORDIA_PROPOSE_IGNORE  0x2U
 
+/* Summary: ConcordiaProposalOptions bounds a proposal and says what it may do. */
 typedef struct ConcordiaProposalOptions {
   uint64 step_limit; /* 0: a default */
   uint32 allowed;    /* CONCORDIA_PROPOSE_* */
 } ConcordiaProposalOptions;
 
+/*
+Summary: ConcordiaProposal is the answer of concordia_proposal_compute.
+Ownership: it lives in the arena given there.
+*/
 typedef struct ConcordiaProposal {
   ConcordiaProposalStatus status;
   ConcordiaProfile        profile; /* CPS_PROPOSED only */
@@ -579,9 +640,10 @@ Summary: concordia_session_start loads the planned plugins, in plan order.
 Description:
   The application has created loader, set its trust rules and offered its
   interfaces. Each plugin's binary is trusted on the loader by the manifest's
-  hash for its own admission alone, admitted, checked against the manifest
-  (hash, identifier, version and interfaces) before any of its code runs,
-  connected and started. It is connected, for each interface it requires and
+  hash for its own admission alone and admitted only if the image the loader
+  reads has that hash, also on a loader that admits without authentication. It
+  is checked against the manifest (identifier, version and interfaces) before
+  any of its code runs, connected and started. It is connected, for each interface it requires and
   the host does not offer, to a package it requires or uses that exports it;
   with several, the last in load order. A package that fails becomes a session
   issue, CIK_LOAD_FAILED, and each one that requires it
@@ -601,9 +663,6 @@ Description:
   A requirement that a forced order runs against starts later than what requires
   it: that one is started anyway, not connected to it, and stays started when the
   later one fails.
-  A loader that admits plugins without authentication is given the file after
-  Concordia has compared its hash, so a file changed between the two is not
-  noticed there.
 Params:
   catalog      borrowed; the one the plan was computed from
   plan         read during the call
@@ -615,14 +674,15 @@ Errors:
   A NULL catalog, plan, loader or out_session asserts. Returns an error when
   the journal cannot be written or a failed plugin cannot be released; the
   plugins started are then stopped and *out_session is NULL. When one of them
-  does not unload, that error is returned instead and *out_session is the
-  session, to be stopped again.
+  does not unload, the error has that code, holds the first one as its
+  contained_error, and *out_session is the session, to be stopped again.
 */
 extern NEXUS_NODISCARD NexusError *concordia_session_start(const ConcordiaCatalog *catalog, const ConcordiaPlan *plan, PPluginLoader *loader,
                                                            const NexusPath *journal, ConcordiaSession **out_session);
 /*
 Summary: concordia_session_issues_get gives what failed to load.
 Returns: the issues, valid until the session is stopped.
+Ownership: the session's.
 Errors: a NULL session asserts.
 */
 extern ConcordiaIssues concordia_session_issues_get(const ConcordiaSession *session);
@@ -671,6 +731,7 @@ Ownership: from concordia_data_compute; it lives in the arena given there.
 */
 typedef struct ConcordiaData ConcordiaData;
 
+/* Summary: ConcordiaOperation is what one entry of a patch file does. */
 typedef enum ConcordiaOperation {
   COP_ADD_RECORD,
   COP_REMOVE_RECORD,
@@ -714,35 +775,41 @@ Summary: concordia_data_issues_get gives what was skipped and what was set
 Description:
   Each issue is a warning. detail names the patch file, when it has a path, and
   the operation's index in it, or the type, record and field set twice.
+Ownership: the list is the data's; it lives in its arena.
 Errors: a NULL data asserts.
 */
 extern ConcordiaIssues concordia_data_issues_get(const ConcordiaData *data);
 /*
 Summary: concordia_data_type_count counts the types that have a record.
+Ownership: data is borrowed for the call.
 Errors: a NULL data asserts.
 */
 extern uint32 concordia_data_type_count(const ConcordiaData *data);
 /*
 Summary: concordia_data_type_get gives a type by its place in the order of the
   names' bytes.
+Ownership: the name is the data's.
 Errors: a NULL data or an index out of range asserts.
 */
 extern const char *concordia_data_type_get(const ConcordiaData *data, uint32 index);
 /*
 Summary: concordia_data_record_count counts a type's records; 0 for an unknown
   type.
+Ownership: data and type are borrowed for the call.
 Errors: a NULL argument asserts.
 */
 extern uint32 concordia_data_record_count(const ConcordiaData *data, const char *type);
 /*
 Summary: concordia_data_record_name_get gives a record's name by its place in
   the order of the names' bytes.
+Ownership: the name is the data's.
 Errors: a NULL argument, an unknown type or an index out of range asserts.
 */
 extern const char *concordia_data_record_name_get(const ConcordiaData *data, const char *type, uint32 index);
 /*
 Summary: concordia_data_record_get gives a record after all patches, as an
   object of its fields; NULL when there is none.
+Ownership: the value is the data's.
 Errors: a NULL argument asserts.
 */
 extern const NexusJson *concordia_data_record_get(const ConcordiaData *data, const char *type, const char *record);
@@ -752,6 +819,7 @@ Summary: concordia_data_field_get gives one field after all patches; NULL when
 Description:
   Of a number, "real" is the nearest double; "integer" holds it only when it is
   written without fraction or exponent, and is 0 otherwise.
+Ownership: the value is the data's.
 Errors: a NULL argument asserts.
 */
 extern const NexusJson *concordia_data_field_get(const ConcordiaData *data, const char *type, const char *record, const char *field);
@@ -778,6 +846,7 @@ Summary: concordia_data_history_get gives every step that touched one field,
   oldest first. A removed field and record keep theirs.
 Params: out_count  out
 Returns: the steps, or NULL with a count of 0 when nothing touched the field.
+Ownership: the steps are the data's.
 Errors: a NULL argument asserts.
 */
 extern const ConcordiaStep *concordia_data_history_get(const ConcordiaData *data, const char *type, const char *record, const char *field,
@@ -809,29 +878,44 @@ extern NEXUS_NODISCARD NexusError *concordia_patch_append(const NexusPath *patch
 /* ---------------------------------------------------------------------------- */
 
 /*
-Concordia offers these to plugins; the context arrives in the table, as with any Proteus interface. A hook point is listed in
-its owner's manifest ("declares") and declared in code before the owner's load returns. A hook is listed in its plugin's
-"hooks"; its owner is required or used, so it starts first. Chains follow load order.
-  A plugin calls point_declare and hook_add from its load. A declaration that the manifest does not list, of a name already
-declared, or made after the start does nothing. hook_add also returns FALSE for a hook the manifest does not list, with the
-same session issue, and after the start, without one.
-  out_next is written when every plugin has started, so it must stay where it is while the plugin is loaded. A hook replaces
-when its manifest entry says so; that is what the warning about two replacements goes by.
-  The points and hooks of a plugin that fails to start or unloads leave their chains with it, so an earlier plugin that calls
-its point while it unloads reaches no unloaded code. A NULL argument asserts.
+Concordia offers these to plugins; the context arrives in the table, as with any
+Proteus interface. A hook point is listed in its owner's manifest ("declares")
+and declared in code before the owner's load returns. A hook is listed in its
+plugin's "hooks"; the point's owner is required or used, so it starts first.
+Chains follow load order.
+  A plugin calls point_declare and hook_add from its load. What arrives through
+a plugin's table is that plugin's, so a call made through it while another
+plugin starts is refused. A declaration that is refused - not listed, of a name
+already declared, or outside the plugin's own load - is a CIK_HOOK_POINT_REFUSED
+session issue, and the refused plugin's point_get gives NULL for a point that
+another declared. hook_add returns FALSE, with a CIK_HOOK_REFUSED session issue,
+for a hook the manifest does not list, a point that is not declared, a plugin
+that neither requires nor uses the point's owner, and a call outside the
+plugin's own load. After the start both do nothing and report nothing.
+  out_next is written when every plugin has started, so it must stay where it is
+while the plugin is loaded. A hook replaces when its manifest entry says so; that
+is what the warning about two replacements goes by.
+  The points and hooks of a plugin that fails to start or unloads leave their
+chains with it, so an earlier plugin that calls its point while it unloads
+reaches no unloaded code. A NULL argument asserts.
 */
 
+/* Summary: ConcordiaFunction is a function of any type on a hook chain; cast it to the point's. */
 typedef void ConcordiaFunction(void);
 
 #define CONCORDIA_HOOKS_IDENTIFIER  "concordia.hooks"
 #define CONCORDIA_VALUES_IDENTIFIER "concordia.values"
 
-#define CONCORDIA_HOOKS_FUNCTIONS(F, I)                                                                                                                                      \
-  /* The owner of a hook point declares it with its own function. */                                                                                                         \
-  F(I, void, point_declare, const char *, point, ConcordiaFunction *, original)                                                                                              \
-  /* FALSE, and a session issue, when no such point is declared. out_next receives the next link once every plugin has started; the hook calls it, or not if it replaces. */ \
-  F(I, boolean, hook_add, const char *, point, ConcordiaFunction *, hook, ConcordiaFunction **, out_next)                                                                    \
-  /* The head of the chain; the owner calls this, cast to its own type. Valid once every plugin has started. */                                                              \
+/*
+Summary: the functions of concordia.hooks. point_declare: the owner of a hook
+  point declares it with its own function. hook_add: out_next receives the next
+  link once every plugin has started; the hook calls it, or not if it replaces.
+  point_get: the head of the chain, which the owner calls, cast to its own type;
+  valid once every plugin has started.
+*/
+#define CONCORDIA_HOOKS_FUNCTIONS(F, I)                                                                                                              \
+  F(I, void, point_declare, const char *, point, ConcordiaFunction *, original)                                                                      \
+  F(I, boolean, hook_add, const char *, point, ConcordiaFunction *, hook, ConcordiaFunction **, out_next)                                            \
   F(I, ConcordiaFunction *, point_get, const char *, point)
 
 #define CONCORDIA_HOOKS_TYPES(STRUCT, OPAQUE) OPAQUE(ConcordiaFunction)

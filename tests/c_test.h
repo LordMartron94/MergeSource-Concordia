@@ -9,6 +9,14 @@ each has its own failure count.
 
 static int c_test_failures = 0;
 
+#define C_TEST_COUNT(array) ((uint32)(NEXUS_SIZEOF(array) / NEXUS_SIZEOF((array)[0])))
+
+#define C_TEST_MANIFEST_FILE  "concordia.json"
+#define C_TEST_SIGNATURE_FILE "concordia.sig"
+
+/* The key the tests seal with. */
+static NEXUS_MAYBE_UNUSED const byte c_test_seed[NEXUS_SIGNATURE_ED25519_PRIVATE_KEY_SIZE] = {1U};
+
 static NEXUS_MAYBE_UNUSED void c_test_failure_report(const char *file, int line, const char *condition) {
   NexusError *error;
 
@@ -28,13 +36,6 @@ static NEXUS_MAYBE_UNUSED void c_test_failure_report(const char *file, int line,
     }                                                                                                                                                \
   } while (0)
 
-/* Summary: stops the program on an error that no test expects. */
-static NEXUS_MAYBE_UNUSED void c_test_succeed(NexusError *error) {
-  if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
-    NEXUS_PROGRAM_PANIC_ERROR(error);
-  }
-}
-
 /* Summary: directory, then relative, as a path. */
 static NEXUS_MAYBE_UNUSED NexusPath c_test_path(const NexusPath *directory, const char *relative) {
   NexusPath path = *directory;
@@ -47,7 +48,7 @@ static NEXUS_MAYBE_UNUSED NexusPath c_test_path(const NexusPath *directory, cons
 static NEXUS_MAYBE_UNUSED void c_test_file_write(const NexusPath *directory, const char *relative, const char *text) {
   NexusPath path = c_test_path(directory, relative);
 
-  c_test_succeed(nexus_filesystem_text_write(&path, text, nexus_strings_string_length_get(text)));
+  NEXUS_PROGRAM_CHECK(nexus_filesystem_text_write(&path, text, nexus_strings_string_length_get(text)));
 }
 
 #define C_TEST_MANIFEST_SIZE 1024U
@@ -59,18 +60,25 @@ typedef struct CTestPackage {
   const char *members;
 } CTestPackage;
 
+/* Summary: writes the manifest of a package without a binary into directory; members follows "version", or is "". */
+static NEXUS_MAYBE_UNUSED void c_test_manifest_write(const NexusPath *directory, const char *identifier, const char *name, const char *version,
+                                                     const char *members) {
+  char manifest[C_TEST_MANIFEST_SIZE];
+
+  (void)nexus_strings_string_format_with_truncation(manifest, NEXUS_SIZEOF(manifest),
+                                                    "{\"concordia\":1,\"id\":\"%s\",\"name\":\"%s\",\"version\":\"%s\"%s%s}", identifier, name,
+                                                    version, members[0] == '\0' ? "" : ",", members);
+  c_test_file_write(directory, C_TEST_MANIFEST_FILE, manifest);
+}
+
 /* Summary: writes the package into its own directory below root and returns that directory. */
 static NEXUS_MAYBE_UNUSED NexusPath c_test_members_write(const NexusPath *root, const CTestPackage *package) {
-  char      manifest[C_TEST_MANIFEST_SIZE];
   char      name[256];
   NexusPath directory;
 
   (void)nexus_strings_string_format_with_truncation(name, NEXUS_SIZEOF(name), "%s-%s", package->identifier, package->version);
   directory = c_test_path(root, name);
-  (void)nexus_strings_string_format_with_truncation(manifest, NEXUS_SIZEOF(manifest),
-                                                    "{\"concordia\":1,\"id\":\"%s\",\"name\":\"N\",\"version\":\"%s\"%s%s}", package->identifier,
-                                                    package->version, package->members[0] == '\0' ? "" : ",", package->members);
-  c_test_file_write(&directory, "concordia.json", manifest);
+  c_test_manifest_write(&directory, package->identifier, "N", package->version, package->members);
 
   return directory;
 }
@@ -79,7 +87,7 @@ static NEXUS_MAYBE_UNUSED NexusPath c_test_members_write(const NexusPath *root, 
 static NEXUS_MAYBE_UNUSED uint32 c_test_random(NexusRandomGenerator *generator, uint32 bound) {
   uint32 value = 0U;
 
-  c_test_succeed(nexus_random_generator_uint32_bounded_get(generator, bound, &value));
+  NEXUS_PROGRAM_CHECK(nexus_random_generator_uint32_bounded_get(generator, bound, &value));
 
   return value;
 }

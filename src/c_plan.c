@@ -87,7 +87,8 @@ typedef struct CPlan {
 } CPlan;
 
 static void c_plan_issue_add(CPlan *plan, const ConcordiaIssue *issue) {
-  plan->issues = nexus_data_arena_array_append(plan->arena, plan->issues, &plan->issue_count, &plan->issue_capacity, issue, NEXUS_SIZEOF(*issue));
+  plan->issues = (ConcordiaIssue *)nexus_data_arena_array_append(plan->arena, plan->issues, &plan->issue_count, &plan->issue_capacity, issue,
+                                                                 NEXUS_SIZEOF(*issue));
 }
 
 /* Summary: an issue of one package; other and detail may be NULL. */
@@ -106,7 +107,8 @@ static void c_plan_edge_add(CPlan *plan, uint32 before, uint32 after, OrdoEdgeKi
   edge.to       = after;
   edge.kind     = kind;
   edge.priority = priority;
-  plan->edges   = nexus_data_arena_array_append(plan->scratch, plan->edges, &plan->edge_count, &plan->edge_capacity, &edge, NEXUS_SIZEOF(edge));
+  plan->edges =
+      (OrdoEdge *)nexus_data_arena_array_append(plan->scratch, plan->edges, &plan->edge_count, &plan->edge_capacity, &edge, NEXUS_SIZEOF(edge));
 }
 
 /* Summary: the number of the node with identifier, or the node count when the profile does not enable it. */
@@ -130,10 +132,10 @@ static boolean c_plan_forced_check(const CPlan *plan, uint32 later, uint32 earli
 static void c_plan_waiver_add(CPlan *plan, uint32 needed, uint32 dependent) {
   CPlanWaiver waiver;
 
-  waiver.from = needed;
-  waiver.to   = dependent;
-  plan->waivers =
-      nexus_data_arena_array_append(plan->scratch, plan->waivers, &plan->waiver_count, &plan->waiver_capacity, &waiver, NEXUS_SIZEOF(waiver));
+  waiver.from   = needed;
+  waiver.to     = dependent;
+  plan->waivers = (CPlanWaiver *)nexus_data_arena_array_append(plan->scratch, plan->waivers, &plan->waiver_count, &plan->waiver_capacity, &waiver,
+                                                               NEXUS_SIZEOF(waiver));
 }
 
 /* Summary: orders dependent after the needed one it requires, unless the profile forces the two the other way round. */
@@ -191,7 +193,8 @@ static void c_plan_nodes_collect(CPlan *plan, const ConcordiaProfile *profile) {
       }
     }
 
-    plan->nodes = nexus_data_arena_array_append(plan->scratch, plan->nodes, &plan->node_count, &plan->node_capacity, &node, NEXUS_SIZEOF(node));
+    plan->nodes =
+        (CPlanNode *)nexus_data_arena_array_append(plan->scratch, plan->nodes, &plan->node_count, &plan->node_capacity, &node, NEXUS_SIZEOF(node));
   }
 
   if (plan->node_count > 1U) {
@@ -372,7 +375,8 @@ static boolean c_plan_node_link(CPlan *plan, uint32 number) {
       need.node     = number;
       need.name     = named;
       need.provider = plan->node_count;
-      plan->needs   = nexus_data_arena_array_append(plan->scratch, plan->needs, &plan->need_count, &plan->need_capacity, &need, NEXUS_SIZEOF(need));
+      plan->needs =
+          (CPlanNeed *)nexus_data_arena_array_append(plan->scratch, plan->needs, &plan->need_count, &plan->need_capacity, &need, NEXUS_SIZEOF(need));
     }
   }
 
@@ -738,8 +742,8 @@ static void c_plan_records_collect(CPlan *plan) {
       }
 
       if (at == plan->record_count) {
-        plan->records =
-            nexus_data_arena_array_append(plan->scratch, plan->records, &plan->record_count, &plan->record_capacity, &record, NEXUS_SIZEOF(record));
+        plan->records = (CPlanRecord *)nexus_data_arena_array_append(plan->scratch, plan->records, &plan->record_count, &plan->record_capacity,
+                                                                     &record, NEXUS_SIZEOF(record));
       } else if (record.version > plan->records[at].version) {
         plan->records[at] = record;
       }
@@ -1123,6 +1127,8 @@ static int32 c_plan_issue_compare(const void *left, const void *right, void *use
   const ConcordiaIssue *first  = (const ConcordiaIssue *)left;
   const ConcordiaIssue *second = (const ConcordiaIssue *)right;
   int32                 order;
+
+  (void)user_data;
 
   order = nexus_strings_string_compare(first->package, second->package);
 

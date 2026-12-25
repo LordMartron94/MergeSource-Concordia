@@ -24,7 +24,7 @@ static int64 magic_strike(void *context, const char *weapon) {
   (void)context;
 
   /* Both of these give NULL until the whole session has started. */
-  damage = ConcordiaValues_field_get(&ConcordiaValues_import, "weapon", weapon, "damage");
+  damage = ConcordiaValues_field_get(&ConcordiaValues_import, EXAMPLE_WEAPON, weapon, EXAMPLE_DAMAGE);
   chain  = (ExampleDamageFn *)ConcordiaHooks_point_get(&ConcordiaHooks_import, EXAMPLE_DAMAGE_POINT);
 
   if (damage == NULL || damage->kind != NJK_NUMBER || chain == NULL) {

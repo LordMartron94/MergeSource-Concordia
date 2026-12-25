@@ -147,7 +147,9 @@ extern const char *c_manifest_references_check(NexusDataArena *arena, const Nexu
 extern const NexusJson *c_manifest_provision_find(const ConcordiaPackage *package, const char *name);
 
 /* Summary: TRUE when an entry of "provides" calls its name exclusive. */
-extern boolean c_manifest_provision_is_exclusive(const NexusJson *provision);
+static NEXUS_MAYBE_UNUSED boolean c_manifest_provision_is_exclusive(const NexusJson *provision) {
+  return nexus_json_member_boolean_get(provision, C_MEMBER_EXCLUSIVE, FALSE);
+}
 
 /* ---------------------------------------------------------------------------- */
 /* INTERFACES                                                                    */

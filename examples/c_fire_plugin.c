@@ -37,4 +37,4 @@ static const ProteusPluginLifecycle fire_lifecycle = {fire_load, NULL, NULL, NUL
 
 #define FIRE_REQUIRES(R) R(ConcordiaHooks, PROTEUS_REQUIRED, PROTEUS_VERSION_COMPATIBLE(PROTEUS_VERSION(1, 0, 0)))
 
-PROTEUS_PLUGIN_DEFINE("Example fire", "com.example.fire", PROTEUS_VERSION(1, 0, 0), FIRE_REQUIRES, PROTEUS_NO_INTERFACES, fire_lifecycle);
+PROTEUS_PLUGIN_DEFINE("Example fire", EXAMPLE_FIRE, PROTEUS_VERSION(1, 0, 0), FIRE_REQUIRES, PROTEUS_NO_INTERFACES, fire_lifecycle);

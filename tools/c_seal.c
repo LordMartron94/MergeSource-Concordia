@@ -1,6 +1,3 @@
-#include <sys/stat.h> /* Nexus reads no permission bits */
-#include <unistd.h>
-
 #include <nexus.h>
 #include <echo.h>
 #include <proteus.h>
@@ -18,58 +15,20 @@ and only its owner may have access to it.
 */
 
 #define C_SEAL_USAGE             "Usage: concordia_seal <package directory> <raw-seed-file>\n       concordia_seal --public-key <raw-seed-file>\n"
-#define C_SEAL_INSPECTING        "Inspecting signing key file"
 #define C_SEAL_PRINT_LINE        "%s\n"
 #define C_SEAL_SEALED            "Sealed %s.\nPublic key: %s\n"
 #define C_SEAL_OPTION_PUBLIC_KEY "--public-key"
 #define C_SEAL_ERROR_CAPACITY    2048U
 
 static void c_seal_error_print(NexusError *error) {
-  char        buffer[C_SEAL_ERROR_CAPACITY];
-  NexusError *output_error;
+  char buffer[C_SEAL_ERROR_CAPACITY];
 
   (void)!nexus_program_errors_error_print(error, buffer, NEXUS_SIZEOF(buffer));
   buffer[NEXUS_SIZEOF(buffer) - 1U] = '\0';
-  output_error                      = nexus_stdio_stderr_write_formatted(C_SEAL_PRINT_LINE, buffer);
 
-  if (output_error->code == GLOBAL_NEXUS_ERROR_SUCCESS) {
-    output_error = nexus_stdio_stderr_flush();
-  }
-
-  (void)output_error;
-}
-
-static NexusError *c_seal_private_key_read(const NexusPath *path, byte out_key[NEXUS_SIGNATURE_ED25519_PRIVATE_KEY_SIZE]) {
-  NexusFileHandle *file = NULL;
-  NexusError      *error;
-  NexusError      *close_error;
-  struct stat      info;
-  uint_large       read        = 0U;
-  boolean          reached_eof = FALSE;
-
-  error = nexus_filesystem_file_open(path, NFM_READ_BINARY, &file);
-
-  if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
-    return error;
-  }
-
-  if (fstat(nexus_filesystem_file_descriptor_get(file), &info) != 0) {
-    error = NEXUS_PROGRAM_ERROR_FROM_ERRNO(C_SEAL_INSPECTING);
-  } else if (!S_ISREG(info.st_mode) || info.st_uid != geteuid() || (info.st_mode & (S_IRWXG | S_IRWXO)) != 0 ||
-             info.st_size != NEXUS_SIGNATURE_ED25519_PRIVATE_KEY_SIZE) {
-    error = NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_NEXUS_FILESYSTEM_ERROR_NOT_REGULAR_FILE,
-                                        "Signing key must be an owned private regular file containing exactly 32 raw seed bytes (chmod 600).");
-  } else {
-    error = nexus_filesystem_file_read(file, out_key, NEXUS_SIGNATURE_ED25519_PRIVATE_KEY_SIZE, &read, &reached_eof);
-
-    if (error->code == GLOBAL_NEXUS_ERROR_SUCCESS && read != NEXUS_SIGNATURE_ED25519_PRIVATE_KEY_SIZE) {
-      error = NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_NEXUS_FILESYSTEM_ERROR_FILE_CHANGED, "The signing key file changed while it was read.");
-    }
-  }
-
-  close_error = nexus_filesystem_file_close(file);
-
-  return error->code != GLOBAL_NEXUS_ERROR_SUCCESS ? error : close_error;
+  /* With standard error gone there is nowhere left to say anything. */
+  NEXUS_PROGRAM_CHECK(nexus_stdio_stderr_write_formatted(C_SEAL_PRINT_LINE, buffer));
+  NEXUS_PROGRAM_CHECK(nexus_stdio_stderr_flush());
 }
 
 /* Summary: seals with a Proteus runtime, which reads what a binary declares. */
@@ -115,15 +74,14 @@ int main(int argc, char **argv) {
 
   if (argc != 3 || nexus_strings_string_length_get(argv[1]) > NEXUS_FILESYSTEM_MAX_PATH_LENGTH ||
       nexus_strings_string_length_get(argv[2]) > NEXUS_FILESYSTEM_MAX_PATH_LENGTH) {
-    error = nexus_stdio_stderr_write_cstring(C_SEAL_USAGE);
-    (void)error;
+    NEXUS_PROGRAM_CHECK(nexus_stdio_stderr_write_cstring(C_SEAL_USAGE));
 
     return 1;
   }
 
   is_public_only = nexus_strings_string_equals(argv[1], C_SEAL_OPTION_PUBLIC_KEY);
   key_path       = nexus_filesystem_path_create(argv[2]);
-  error          = c_seal_private_key_read(&key_path, private_key);
+  error          = nexus_filesystem_bytes_read_private(&key_path, private_key, NEXUS_SIZEOF(private_key));
 
   if (error->code == GLOBAL_NEXUS_ERROR_SUCCESS) {
     error = nexus_signature_ed25519_public_key_get(private_key, public_key);

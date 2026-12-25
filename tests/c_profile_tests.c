@@ -106,8 +106,8 @@ static void c_test_round_trip(const NexusPath *root, NexusDataArena *arena) {
   boolean                         found = FALSE;
   uint32                          i;
 
-  c_test_succeed(concordia_profile_write(&path, &given));
-  c_test_succeed(concordia_profile_read(arena, &path, &read, &found));
+  NEXUS_PROGRAM_CHECK(concordia_profile_write(&path, &given));
+  NEXUS_PROGRAM_CHECK(concordia_profile_read(arena, &path, &read, &found));
   C_TEST_REQUIRE(found);
   C_TEST_REQUIRE(c_test_text_is(read.name, "Mine"));
   C_TEST_REQUIRE(read.enabled_count == 3U && read.override_count == 6U);
@@ -130,8 +130,8 @@ static void c_test_round_trip(const NexusPath *root, NexusDataArena *arena) {
     ConcordiaProfile empty;
 
     nexus_memory_bytes_clear(&empty, NEXUS_SIZEOF(empty));
-    c_test_succeed(concordia_profile_write(&path, &empty));
-    c_test_succeed(concordia_profile_read(arena, &path, &read, &found));
+    NEXUS_PROGRAM_CHECK(concordia_profile_write(&path, &empty));
+    NEXUS_PROGRAM_CHECK(concordia_profile_read(arena, &path, &read, &found));
     C_TEST_REQUIRE(found && read.name == NULL && read.enabled_count == 0U && read.override_count == 0U);
   }
 }
@@ -143,7 +143,7 @@ static void c_test_absent(const NexusPath *root, NexusDataArena *arena) {
   boolean          found = TRUE;
 
   read.enabled_count = 7U;
-  c_test_succeed(concordia_profile_read(arena, &path, &read, &found));
+  NEXUS_PROGRAM_CHECK(concordia_profile_read(arena, &path, &read, &found));
   C_TEST_REQUIRE(!found && read.name == NULL && read.enabled_count == 0U && read.override_count == 0U);
 }
 
@@ -194,7 +194,7 @@ int main(void) {
   nexus_data_arena_initialize(&arena);
   c_test_enabled(&arena);
   c_test_overrides(&arena);
-  c_test_succeed(nexus_filesystem_directory_temporary_create("concordia-profile", &root));
+  NEXUS_PROGRAM_CHECK(nexus_filesystem_directory_temporary_create("concordia-profile", &root));
   c_test_round_trip(&root, &arena);
   c_test_absent(&root, &arena);
   c_test_malformed(&root, &arena);

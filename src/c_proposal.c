@@ -71,7 +71,7 @@ static const char *c_proposal_version_get(const ConcordiaPackage *package) {
 }
 
 static void c_proposal_set_add(CProposal *proposal, CProposalSet *set, uint32 item) {
-  set->items = nexus_data_arena_array_append(proposal->scratch, set->items, &set->count, &set->capacity, &item, NEXUS_SIZEOF(item));
+  set->items = (uint32 *)nexus_data_arena_array_append(proposal->scratch, set->items, &set->count, &set->capacity, &item, NEXUS_SIZEOF(item));
 }
 
 /* Summary: the newest item of identifier, or the item count. The others of that identifier follow it. */
@@ -192,8 +192,8 @@ static boolean c_proposal_ignore_add(CProposal *proposal, CProposalSet *any, Con
     override.kind     = kind;
     override.subject  = subject;
     override.other    = other;
-    proposal->ignores = nexus_data_arena_array_append(proposal->scratch, proposal->ignores, &proposal->ignore_count, &proposal->ignore_capacity,
-                                                      &override, NEXUS_SIZEOF(override));
+    proposal->ignores = (ConcordiaOverride *)nexus_data_arena_array_append(proposal->scratch, proposal->ignores, &proposal->ignore_count,
+                                                                           &proposal->ignore_capacity, &override, NEXUS_SIZEOF(override));
   }
 
   c_proposal_set_add(proposal, any, proposal->item_count + i);
@@ -221,10 +221,10 @@ static uint32 c_proposal_constraint_add(CProposal *proposal, const OrdoItems *wh
   constraint.when_count = when_count;
   constraint.any.items  = any->items;
   constraint.any.count  = any->count;
-  proposal->constraints = nexus_data_arena_array_append(proposal->scratch, proposal->constraints, &proposal->constraint_count,
-                                                        &proposal->constraint_capacity, &constraint, NEXUS_SIZEOF(constraint));
-  proposal->reasons     = nexus_data_arena_array_append(proposal->scratch, proposal->reasons, &proposal->reason_count, &proposal->reason_capacity,
-                                                        &reason, NEXUS_SIZEOF(reason));
+  proposal->constraints = (OrdoConstraint *)nexus_data_arena_array_append(proposal->scratch, proposal->constraints, &proposal->constraint_count,
+                                                                          &proposal->constraint_capacity, &constraint, NEXUS_SIZEOF(constraint));
+  proposal->reasons     = (CProposalReason *)nexus_data_arena_array_append(proposal->scratch, proposal->reasons, &proposal->reason_count,
+                                                                           &proposal->reason_capacity, &reason, NEXUS_SIZEOF(reason));
 
   return proposal->constraint_count - 1U;
 }
@@ -245,10 +245,10 @@ static OrdoItems c_proposal_one(const CProposal *proposal, uint32 item) {
 static void c_proposal_wish_add(CProposal *proposal, OrdoWishKind kind, uint32 index) {
   OrdoWish wish;
 
-  wish.kind  = kind;
-  wish.index = index;
-  proposal->wishes =
-      nexus_data_arena_array_append(proposal->scratch, proposal->wishes, &proposal->wish_count, &proposal->wish_capacity, &wish, NEXUS_SIZEOF(wish));
+  wish.kind        = kind;
+  wish.index       = index;
+  proposal->wishes = (OrdoWish *)nexus_data_arena_array_append(proposal->scratch, proposal->wishes, &proposal->wish_count, &proposal->wish_capacity,
+                                                               &wish, NEXUS_SIZEOF(wish));
 }
 
 /* Summary: at most one version of an identifier. */
@@ -743,8 +743,8 @@ static void c_proposal_change_add(CProposal *proposal, ConcordiaChangeKind kind,
   change.subject    = subject;
   change.from       = before;
   change.to         = after;
-  proposal->changes = nexus_data_arena_array_append(proposal->arena, proposal->changes, &proposal->change_count, &proposal->change_capacity, &change,
-                                                    NEXUS_SIZEOF(change));
+  proposal->changes = (ConcordiaChange *)nexus_data_arena_array_append(proposal->arena, proposal->changes, &proposal->change_count,
+                                                                       &proposal->change_capacity, &change, NEXUS_SIZEOF(change));
 }
 
 /*
@@ -936,8 +936,8 @@ static ConcordiaProfile c_proposal_profile_create(CProposal *proposal, const boo
 }
 
 static void c_proposal_issue_add(CProposal *proposal, const ConcordiaIssue *issue) {
-  proposal->issues = nexus_data_arena_array_append(proposal->arena, proposal->issues, &proposal->issue_count, &proposal->issue_capacity, issue,
-                                                   NEXUS_SIZEOF(*issue));
+  proposal->issues = (ConcordiaIssue *)nexus_data_arena_array_append(proposal->arena, proposal->issues, &proposal->issue_count,
+                                                                     &proposal->issue_capacity, issue, NEXUS_SIZEOF(*issue));
 }
 
 /* Summary: adds an issue that is not said yet: two versions of a package can break one rule. */

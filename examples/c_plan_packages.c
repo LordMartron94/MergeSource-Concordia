@@ -15,12 +15,6 @@ each other package was left out. One trusted signer signed them all.
 #define C_PLAN_ARGUMENT_IDENTIFIERS   3
 #define C_PLAN_ARGUMENT_FIRST_ENABLED 4
 
-static void c_plan_check(NexusError *error) {
-  if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
-    NEXUS_PROGRAM_PANIC_ERROR(error);
-  }
-}
-
 int main(int argc, char **argv) {
   NexusDataArena   arena;
   ConcordiaSigner  signer;
@@ -38,7 +32,7 @@ int main(int argc, char **argv) {
   if (argc <= C_PLAN_ARGUMENT_FIRST_ENABLED ||
       !nexus_hash_digest_parse(argv[C_PLAN_ARGUMENT_KEY], signer.public_key, NEXUS_SIZEOF(signer.public_key)) ||
       argv[C_PLAN_ARGUMENT_IDENTIFIERS][0] == '\0') {
-    c_plan_check(
+    NEXUS_PROGRAM_CHECK(
         nexus_stdio_stderr_write_cstring("Usage: c_plan_packages <packages directory> <public key> <identifier or namespace> <enabled> ...\n"));
 
     return 1;
@@ -52,7 +46,7 @@ int main(int argc, char **argv) {
 
   nexus_data_arena_initialize(&arena);
   catalog = concordia_catalog_create(&arena);
-  c_plan_check(concordia_catalog_directory_add(catalog, &directory, &trust));
+  NEXUS_PROGRAM_CHECK(concordia_catalog_directory_add(catalog, &directory, &trust));
 
   nexus_memory_bytes_clear(&profile, NEXUS_SIZEOF(profile));
 
@@ -64,14 +58,14 @@ int main(int argc, char **argv) {
 
   for (i = 0U; i < plan->count; i++) {
     package = concordia_catalog_package_get(catalog, plan->order[i]);
-    c_plan_check(nexus_stdio_stdout_write_formatted("%s %s\n", package->identifier, nexus_json_member_text_get(package->manifest, "version")));
+    NEXUS_PROGRAM_CHECK(nexus_stdio_stdout_write_formatted("%s %s\n", package->identifier, nexus_json_member_text_get(package->manifest, "version")));
   }
 
   for (i = 0U; i < plan->issues.count; i++) {
-    c_plan_check(nexus_stdio_stdout_write_formatted("%s\n", concordia_issue_format(&arena, &plan->issues.items[i])));
+    NEXUS_PROGRAM_CHECK(nexus_stdio_stdout_write_formatted("%s\n", concordia_issue_format(&arena, &plan->issues.items[i])));
   }
 
-  c_plan_check(nexus_stdio_stdout_flush());
+  NEXUS_PROGRAM_CHECK(nexus_stdio_stdout_flush());
   nexus_data_arena_release(&arena);
 
   return 0;

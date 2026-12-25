@@ -24,6 +24,9 @@ something does not happen as described.
 #include "c_application.h"
 
 #define SWORD   "base.iron-sword"
+#define BASE    "com.example.base"
+#define PEACE   "com.example.peace"
+#define TWEAKS  "com.example.tweaks"
 #define JOURNAL "starting.txt"
 
 static void c_application_check(boolean condition, const char *what) {
@@ -57,14 +60,9 @@ static void c_application_plan_print(const ConcordiaCatalog *catalog, const Conc
 }
 
 static void c_application_file_write(const char *path, const char *text) {
-  NexusPath        file    = nexus_filesystem_path_create(path);
-  NexusFileHandle *handle  = NULL;
-  uint_large       written = 0U;
+  NexusPath file = nexus_filesystem_path_create(path);
 
-  NEXUS_PROGRAM_CHECK(nexus_filesystem_file_ensure_parent_directory(&file));
-  NEXUS_PROGRAM_CHECK(nexus_filesystem_file_open(&file, NFM_WRITE_BINARY, &handle));
-  NEXUS_PROGRAM_CHECK(nexus_filesystem_file_write(handle, (const byte *)text, nexus_strings_string_length_get(text), &written));
-  NEXUS_PROGRAM_CHECK(nexus_filesystem_file_close(handle));
+  NEXUS_PROGRAM_CHECK(nexus_filesystem_text_write(&file, text, nexus_strings_string_length_get(text)));
 }
 
 /* Sealing lists every file's hash in the manifest and signs it. A package author does this once per release. */
@@ -79,33 +77,32 @@ static void c_application_packages_write(ProteusRuntime *proteus, const byte *pr
   NexusPath target;
 
   /* The game's own data: no code. */
-  c_application_file_write("packages/base/concordia.json",
-                           "{\"concordia\": 1, \"id\": \"com.example.base\", \"name\": \"Base\", \"version\": \"1.0.0\","
-                           " \"patches\": [\"weapons.json\"]}");
-  c_application_file_write("packages/base/weapons.json", "[{\"op\": \"add-record\", \"type\": \"weapon\", \"record\": \"" SWORD "\","
-                                                         " \"value\": {\"damage\": 10}}]");
+  c_application_file_write("packages/base/concordia.json", "{\"concordia\": 1, \"id\": \"" BASE "\", \"name\": \"Base\", \"version\": \"1.0.0\","
+                                                           " \"patches\": [\"weapons.json\"]}");
+  c_application_file_write("packages/base/weapons.json", "[{\"op\": \"add-record\", \"type\": \"" EXAMPLE_WEAPON "\", \"record\": \"" SWORD "\","
+                                                         " \"value\": {\"" EXAMPLE_DAMAGE "\": 10}}]");
 
   /* A plugin that owns a hook point. */
   c_application_file_write("packages/magic/concordia.json",
                            "{\"concordia\": 1, \"id\": \"" EXAMPLE_MAGIC "\", \"name\": \"Magic\", \"version\": \"1.0.0\","
-                           " \"binary\": \"magic.so\", \"requires\": [{\"id\": \"com.example.base\"}],"
+                           " \"binary\": \"magic.so\", \"requires\": [{\"id\": \"" BASE "\"}],"
                            " \"declares\": [\"" EXAMPLE_DAMAGE_POINT "\"], \"patches\": [\"enchant.json\"]}");
-  c_application_file_write("packages/magic/enchant.json",
-                           "[{\"op\": \"add\", \"type\": \"weapon\", \"record\": \"" SWORD "\", \"field\": \"damage\", \"value\": 2}]");
+  c_application_file_write("packages/magic/enchant.json", "[{\"op\": \"add\", \"type\": \"" EXAMPLE_WEAPON "\", \"record\": \"" SWORD
+                                                          "\", \"field\": \"" EXAMPLE_DAMAGE "\", \"value\": 2}]");
 
   /* A plugin that hooks it. */
   c_application_file_write("packages/fire/concordia.json",
-                           "{\"concordia\": 1, \"id\": \"com.example.fire\", \"name\": \"Fire\", \"version\": \"1.0.0\","
+                           "{\"concordia\": 1, \"id\": \"" EXAMPLE_FIRE "\", \"name\": \"Fire\", \"version\": \"1.0.0\","
                            " \"binary\": \"fire.so\", \"requires\": [{\"id\": \"" EXAMPLE_MAGIC "\"}],"
                            " \"hooks\": [{\"point\": \"" EXAMPLE_DAMAGE_POINT "\"}], \"patches\": [\"burn.json\"]}");
-  c_application_file_write("packages/fire/burn.json",
-                           "[{\"op\": \"multiply\", \"type\": \"weapon\", \"record\": \"" SWORD "\", \"field\": \"damage\", \"value\": 2}]");
+  c_application_file_write("packages/fire/burn.json", "[{\"op\": \"multiply\", \"type\": \"" EXAMPLE_WEAPON "\", \"record\": \"" SWORD
+                                                      "\", \"field\": \"" EXAMPLE_DAMAGE "\", \"value\": 2}]");
 
   /* A content package that says it cannot be used with fire. */
   c_application_file_write("packages/peace/concordia.json",
-                           "{\"concordia\": 1, \"id\": \"com.example.peace\", \"name\": \"Peace\", \"version\": \"1.0.0\","
+                           "{\"concordia\": 1, \"id\": \"" PEACE "\", \"name\": \"Peace\", \"version\": \"1.0.0\","
                            " \"incompatibilities\": [{\"id\": \"com.example.peace.no-fire\", \"version\": \"1.0.0\", \"severity\": \"breaks\","
-                           " \"parties\": [{\"id\": \"com.example.peace\"}, {\"id\": \"com.example.fire\"}],"
+                           " \"parties\": [{\"id\": \"" PEACE "\"}, {\"id\": \"" EXAMPLE_FIRE "\"}],"
                            " \"reason\": \"A peaceful world has no burning swords.\"}]}");
 
   source = nexus_filesystem_path_create(magic_binary);
@@ -214,7 +211,7 @@ int main(int argc, char **argv) {
   c_application_check(concordia_catalog_package_count(catalog) == 4U, "four packages are accepted");
 
   c_application_say("3. The user enables only the fire mod");
-  concordia_profile_enable(&arena, &profile, "com.example.fire", NULL);
+  concordia_profile_enable(&arena, &profile, EXAMPLE_FIRE, NULL);
   plan = concordia_plan_compute(&arena, catalog, &profile);
   c_application_issues_print(&arena, plan->issues);
   c_application_check(plan->count == 0U, "fire cannot load alone");
@@ -242,10 +239,10 @@ int main(int argc, char **argv) {
 
   c_application_say("6. Where does the damage in the data come from?");
   data   = concordia_data_compute(&arena, catalog, plan, NULL);
-  damage = concordia_data_field_get(data, "weapon", SWORD, "damage");
+  damage = concordia_data_field_get(data, EXAMPLE_WEAPON, SWORD, EXAMPLE_DAMAGE);
   c_application_check(concordia_data_issues_get(data).count == 0U, "every patch applies");
   c_application_check(damage != NULL && damage->integer == 24, "the patched damage is 24");
-  steps = concordia_data_history_get(data, "weapon", SWORD, "damage", &step_count);
+  steps = concordia_data_history_get(data, EXAMPLE_WEAPON, SWORD, EXAMPLE_DAMAGE, &step_count);
   c_application_check(step_count == 3U, "three packages touched it");
 
   for (index = 0U; index < step_count; index += 1U) {
@@ -256,22 +253,22 @@ int main(int argc, char **argv) {
   c_application_say("7. The user's own tweak, in a local package");
   local  = nexus_filesystem_path_create("local");
   tweaks = nexus_filesystem_path_create("local/tweaks");
-  NEXUS_PROGRAM_CHECK(concordia_package_local_create(&tweaks, "com.example.tweaks"));
+  NEXUS_PROGRAM_CHECK(concordia_package_local_create(&tweaks, TWEAKS));
   NEXUS_PROGRAM_CHECK(concordia_catalog_local_add(catalog, &local));
-  concordia_profile_enable(&arena, &profile, "com.example.tweaks", NULL);
+  concordia_profile_enable(&arena, &profile, TWEAKS, NULL);
 
   patch_file = nexus_filesystem_path_create("local/tweaks/patches/local.json");
   NEXUS_PROGRAM_CHECK(nexus_json_parse(&arena, "1", 1U, &one));
-  NEXUS_PROGRAM_CHECK(concordia_patch_append(&patch_file, COP_ADD, "weapon", SWORD, "damage", one));
-  NEXUS_PROGRAM_CHECK(concordia_catalog_package_reload(catalog, "com.example.tweaks"));
+  NEXUS_PROGRAM_CHECK(concordia_patch_append(&patch_file, COP_ADD, EXAMPLE_WEAPON, SWORD, EXAMPLE_DAMAGE, one));
+  NEXUS_PROGRAM_CHECK(concordia_catalog_package_reload(catalog, TWEAKS));
 
   /*
   A local package requires nothing, so among the mods only the bytes of its
   identifier place it. Say that it patches after fire, whatever it is called.
   */
   override.kind    = COK_ORDER_AFTER;
-  override.subject = "com.example.tweaks";
-  override.other   = "com.example.fire";
+  override.subject = TWEAKS;
+  override.other   = EXAMPLE_FIRE;
   concordia_profile_override_add(&arena, &profile, &override);
 
   plan = concordia_plan_compute(&arena, catalog, &profile);
@@ -279,7 +276,7 @@ int main(int argc, char **argv) {
   c_application_check(c_application_strike(&arena, catalog, plan, loader) == 30, "one more than before");
 
   c_application_say("8. A clash, and the user overruling it");
-  concordia_profile_enable(&arena, &profile, "com.example.peace", NULL);
+  concordia_profile_enable(&arena, &profile, PEACE, NULL);
   plan = concordia_plan_compute(&arena, catalog, &profile);
   c_application_issues_print(&arena, plan->issues);
   c_application_check(plan->count == 4U, "peace, enabled last, is left out");

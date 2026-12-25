@@ -1,6 +1,7 @@
 #include <nexus.h>
 #include <proteus_plugin_api.h>
 
+#include "../concordia.h"
 #include "./c_internal.h"
 
 #define C_FAULT_NOT_AMONG  "\"%s\" is not among \"files\""
@@ -251,8 +252,4 @@ const NexusJson *c_manifest_provision_find(const ConcordiaPackage *package, cons
   }
 
   return NULL;
-}
-
-boolean c_manifest_provision_is_exclusive(const NexusJson *provision) {
-  return nexus_json_member_boolean_get(provision, C_MEMBER_EXCLUSIVE, FALSE);
 }

@@ -89,7 +89,9 @@ const ConcordiaPlan *plan = concordia_plan_compute(&arena, catalog, &profile);
 
 `plan->order` holds catalog indices, first to load first, and `plan->issues`
 says why each other enabled package was left out. Of two packages that clash, the
-one enabled later is left out, until an enabled package resolves the clash.
+one enabled later is left out, until an enabled package resolves the clash. A
+provided name must not be a package's identifier: the plan warns when that
+package is installed and not enabled.
 `concordia_plan_packages_example` takes the arguments of the listing example,
 then the identifiers to enable.
 
@@ -136,7 +138,9 @@ NexusError *stopped = concordia_session_stop(session);
 ```
 
 A plugin that fails is an issue in `concordia_session_issues_get` and the rest
-load. A plugin that requires `concordia.values` reads patched values through it
+load. A binary is admitted only if the image the loader reads has the hash the
+package was verified with, so a file changed since it was added fails to load
+until the package is reloaded. A plugin that requires `concordia.values` reads patched values through it
 once every plugin has started, and gets NULL while it loads. A number's `real` is
 always set; its `integer` only when it is written without fraction or exponent. Stopping the session
 withdraws `concordia.values` and `concordia.hooks` from the loader, so unload
@@ -146,7 +150,9 @@ A plugin extends another through `concordia.hooks`. The owner lists a hook point
 under `declares` in its manifest and declares it, with its own function, while it
 loads; it calls the point through `point_get`. A plugin that requires or uses the
 owner lists the point under `hooks` and adds its function with `hook_add`, which
-gives it the next link to call. A plugin later in load order is called first. A
+gives it the next link to call. A point declared twice or not listed, and a hook
+that is refused, are warnings in the session's issues, and the second declarer of
+a point gets no chain. A plugin later in load order is called first. A
 hook marked `"replaces": true` does not call the next link; of two on one point
 the later wins, and the session warns, naming both.
 
