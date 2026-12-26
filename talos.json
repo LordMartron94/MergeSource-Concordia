@@ -1,0 +1,12 @@
+{
+  "depends": {"command": ["python3", "-B", "../../../scripts/run_tests.py", "--depends", "concordia"]},
+  "operations": {
+    "build": {"command": ["make", "-C", "../../..", "build", "JOBS=4"], "outputs": ["../../../build/Debug/lib"]},
+    "test": {"command": ["python3", "-B", "../../../scripts/run_tests.py", "--component", "concordia", "--all", "--jobs", "4"]},
+    "test-affected": {"tests": {"list": ["python3", "-B", "../../../scripts/run_tests.py", "--component", "concordia", "--jobs", "4", "--list"],
+                                "run": ["python3", "-B", "../../../scripts/run_tests.py", "--component", "concordia", "--jobs", "4", "run"]}},
+    "check": {"command": ["make", "-C", "../../..", "check", "JOBS=4", "CHECK_REPOSITORIES=concordia"]},
+    "test-sanitize": {"tests": {"list": ["python3", "-B", "../../../scripts/run_tests.py", "--component", "concordia", "--sanitize", "--jobs", "4", "--list"],
+                                "run": ["python3", "-B", "../../../scripts/run_tests.py", "--component", "concordia", "--sanitize", "--jobs", "4", "run"]}}
+  }
+}
