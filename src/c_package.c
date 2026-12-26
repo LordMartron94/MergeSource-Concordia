@@ -135,14 +135,16 @@ static NexusError *c_package_files_verify(NexusDataArena *arena, const NexusPath
   NexusDataArena scratch;
   NexusDataList *listed;
   NexusError    *error;
-  byte           digest[NEXUS_HASH_SHA256_SIZE];
-  byte          *bytes;
-  uint_large     size;
-  uint_large     listed_count = listed_files == NULL ? 0U : listed_files->count;
-  uint_large     next         = 0U;
-  uint_large     patch;
-  uint_large     i;
-  int32          order;
+
+  byte       digest[NEXUS_HASH_SHA256_SIZE];
+  byte      *bytes;
+  uint_large size;
+
+  uint_large listed_count = listed_files == NULL ? 0U : listed_files->count;
+  uint_large next         = 0U;
+  uint_large patch;
+  uint_large i;
+  int32      order;
 
   *out_fault = NULL;
   listed     = nexus_data_list_create_in_arena(arena, NEXUS_SIZEOF(CListed), listed_count);
