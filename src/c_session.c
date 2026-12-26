@@ -5,17 +5,6 @@
 #include "../concordia.h"
 #include "./c_internal.h"
 
-#define C_SESSION_ROOT            "%s: %s" /* what an error says, then what its root says */
-#define C_SESSION_STUCK           "the start failed, and a plugin did not unload: %s"
-#define C_FAULT_INTERFACES_DIFFER "the binary's interfaces differ from the manifest's"
-#define C_FAULT_OUTSIDE_LOAD      "it was registered outside its own load"
-#define C_FAULT_POINT_UNDECLARED  "no such point is declared"
-#define C_FAULT_POINT_UNLISTED    "its manifest does not declare it"
-#define C_FAULT_POINT_TAKEN       "another package declared it first"
-#define C_FAULT_POINT_REPEATED    "it declares it already"
-#define C_FAULT_HOOK_UNLISTED     "its manifest lists no hook on this point"
-#define C_FAULT_HOOK_STRANGER     "its package neither requires nor uses the point's owner"
-
 /* One package of the plan. */
 typedef struct CSessionEntry {
   const ConcordiaPackage *package; /* the catalog's */
@@ -47,14 +36,19 @@ struct ConcordiaSession {
   uint32  starting; /* the entry whose plugin is starting, whose points and hooks arrive */
   boolean is_starting;
 
-  CSessionEntry  *entries; /* in plan order */
-  CSessionCaller *callers; /* one for each entry, and one for no entry */
-  uint32          entry_count;
+  NexusDataList *entries; /* CSessionEntry, in plan order */
+  NexusDataList *callers; /* CSessionCaller, one for each entry and one for no entry; never moved, plugins hold them */
 
-  ConcordiaIssue *issues;
-  uint32          issue_count;
-  uint32          issue_capacity;
+  NexusDataList *issues; /* ConcordiaIssue */
 };
+
+static uint32 c_session_entry_count(const ConcordiaSession *session) {
+  return (uint32)nexus_data_list_length_get(session->entries);
+}
+
+static CSessionEntry *c_session_entry_get(const ConcordiaSession *session, uint32 number) {
+  return (CSessionEntry *)nexus_data_list_at(session->entries, number);
+}
 
 /* Summary: concordia.values, whose context is the session. */
 static const NexusJson *c_session_field_get(void *context, const char *type, const char *record, const char *field) {
@@ -70,13 +64,12 @@ static const NexusJson *c_session_field_get(void *context, const char *type, con
 }
 
 static void c_session_issue_add(ConcordiaSession *session, const ConcordiaIssue *issue) {
-  session->issues = (ConcordiaIssue *)nexus_data_arena_array_append(&session->arena, session->issues, &session->issue_count, &session->issue_capacity,
-                                                                    issue, NEXUS_SIZEOF(*issue));
+  (void)nexus_data_list_append(session->issues, issue);
 }
 
 /* Summary: the warning that a hook or hook point of entry number was not taken. */
 static void c_session_refuse(ConcordiaSession *session, ConcordiaIssueKind kind, uint32 number, const char *point, const char *fault) {
-  ConcordiaIssue issue = c_issue_create(kind, session->entries[number].package->identifier, NULL, fault);
+  ConcordiaIssue issue = c_issue_create(kind, c_session_entry_get(session, number)->package->identifier, NULL, fault);
 
   issue.is_warning = TRUE;
   issue.other      = nexus_data_arena_string_copy(&session->arena, point);
@@ -158,19 +151,19 @@ static void c_session_point_declare(void *context, const char *point, ConcordiaF
 
   NEXUS_PROGRAM_PRECONDITION(point != NULL && original != NULL, "concordia.hooks point_declare: NULL argument");
 
-  if (!session->is_starting || caller->entry == session->entry_count) {
+  if (!session->is_starting || caller->entry == c_session_entry_count(session)) {
     return;
   }
 
   taken = c_hooks_point_find(&session->hooks, point);
 
   if (caller->entry != session->starting) {
-    fault = C_FAULT_OUTSIDE_LOAD;
-  } else if (!c_session_point_is_listed(session->entries[caller->entry].package, point)) {
-    fault = C_FAULT_POINT_UNLISTED;
+    fault = "it was registered outside its own load";
+  } else if (!c_session_point_is_listed(c_session_entry_get(session, caller->entry)->package, point)) {
+    fault = "its manifest does not declare it";
   } else if (taken != NULL) {
     /* The point keeps its first function. */
-    fault = taken->entry == caller->entry ? C_FAULT_POINT_REPEATED : C_FAULT_POINT_TAKEN;
+    fault = taken->entry == caller->entry ? "it declares it already" : "another package declared it first";
   }
 
   if (fault != NULL) {
@@ -182,7 +175,7 @@ static void c_session_point_declare(void *context, const char *point, ConcordiaF
   declared.name     = nexus_data_arena_string_copy(&session->arena, point);
   declared.original = original;
   declared.entry    = caller->entry;
-  c_hooks_point_add(&session->arena, &session->hooks, &declared);
+  c_hooks_point_add(&session->hooks, &declared);
 }
 
 static boolean c_session_hook_add(void *context, const char *point, ConcordiaFunction *hook, ConcordiaFunction **out_next) {
@@ -195,7 +188,7 @@ static boolean c_session_hook_add(void *context, const char *point, ConcordiaFun
   NEXUS_PROGRAM_PRECONDITION(point != NULL && hook != NULL && out_next != NULL, "concordia.hooks hook_add: NULL argument");
 
   /* Once every plugin has started the chains are linked. */
-  if (!session->is_starting || caller->entry == session->entry_count) {
+  if (!session->is_starting || caller->entry == c_session_entry_count(session)) {
     return FALSE;
   }
 
@@ -203,14 +196,14 @@ static boolean c_session_hook_add(void *context, const char *point, ConcordiaFun
   added.is_replacement = FALSE;
 
   if (caller->entry != session->starting) {
-    fault = C_FAULT_OUTSIDE_LOAD;
-  } else if (!c_session_hook_is_listed(session->entries[caller->entry].package, point, &added.is_replacement)) {
-    fault = C_FAULT_HOOK_UNLISTED;
+    fault = "it was registered outside its own load";
+  } else if (!c_session_hook_is_listed(c_session_entry_get(session, caller->entry)->package, point, &added.is_replacement)) {
+    fault = "its manifest lists no hook on this point";
   } else if (declared == NULL) {
-    fault = C_FAULT_POINT_UNDECLARED;
-  } else if (declared->entry != caller->entry &&
-             !c_session_package_depends(session->entries[caller->entry].package, session->entries[declared->entry].package)) {
-    fault = C_FAULT_HOOK_STRANGER;
+    fault = "no such point is declared";
+  } else if (declared->entry != caller->entry && !c_session_package_depends(c_session_entry_get(session, caller->entry)->package,
+                                                                            c_session_entry_get(session, declared->entry)->package)) {
+    fault = "its package neither requires nor uses the point's owner";
   }
 
   if (fault != NULL) {
@@ -223,19 +216,20 @@ static boolean c_session_hook_add(void *context, const char *point, ConcordiaFun
   added.hook     = hook;
   added.out_next = out_next;
   added.entry    = caller->entry;
-  c_hooks_add(&session->arena, &session->hooks, &added);
+  c_hooks_add(&session->hooks, &added);
 
   return TRUE;
 }
 
 /* Summary: TRUE when entry number was told that its declaration of the point was refused. */
 static boolean c_session_point_is_refused(const ConcordiaSession *session, uint32 number, const char *point) {
-  uint32 i;
+  uint_large i;
 
-  for (i = 0U; i < session->issue_count; i++) {
-    const ConcordiaIssue *issue = &session->issues[i];
+  for (i = 0U; i < nexus_data_list_length_get(session->issues); i++) {
+    const ConcordiaIssue *issue = (const ConcordiaIssue *)nexus_data_list_at_const(session->issues, i);
 
-    if (issue->kind == CIK_HOOK_POINT_REFUSED && nexus_strings_string_equals(issue->package, session->entries[number].package->identifier) &&
+    if (issue->kind == CIK_HOOK_POINT_REFUSED &&
+        nexus_strings_string_equals(issue->package, c_session_entry_get(session, number)->package->identifier) &&
         nexus_strings_string_equals(issue->other, point)) {
       return TRUE;
     }
@@ -258,7 +252,7 @@ static ConcordiaFunction *c_session_point_get(void *context, const char *point) 
   declared = c_hooks_point_find(&session->hooks, point);
 
   /* A chain of another's function is none that a refused declarer can call. */
-  if (declared != NULL && caller->entry < session->entry_count && declared->entry != caller->entry &&
+  if (declared != NULL && caller->entry < c_session_entry_count(session) && declared->entry != caller->entry &&
       c_session_point_is_refused(session, caller->entry, point)) {
     return NULL;
   }
@@ -274,21 +268,21 @@ static void c_session_replacements_report(ConcordiaSession *session) {
   const CHook   *later;
   const CHook   *earlier;
   ConcordiaIssue issue;
-  uint32         i;
-  uint32         other;
+  uint_large     i;
+  uint_large     other;
 
-  for (i = 0U; i < session->hooks.count; i++) {
-    later = &session->hooks.items[i];
+  for (i = 0U; i < nexus_data_list_length_get(session->hooks.items); i++) {
+    later = (const CHook *)nexus_data_list_at_const(session->hooks.items, i);
 
     for (other = i; other > 0U && later->is_replacement; other--) {
-      earlier = &session->hooks.items[other - 1U];
+      earlier = (const CHook *)nexus_data_list_at_const(session->hooks.items, other - 1U);
 
       if (!earlier->is_replacement || earlier->entry == later->entry || !nexus_strings_string_equals(earlier->point, later->point)) {
         continue;
       }
 
-      issue            = c_issue_create(CIK_HOOK_REPLACED_TWICE, session->entries[later->entry].package->identifier,
-                                        session->entries[earlier->entry].package->identifier, later->point);
+      issue            = c_issue_create(CIK_HOOK_REPLACED_TWICE, c_session_entry_get(session, later->entry)->package->identifier,
+                                        c_session_entry_get(session, earlier->entry)->package->identifier, later->point);
       issue.is_warning = TRUE;
       c_session_issue_add(session, &issue);
 
@@ -310,7 +304,7 @@ static void c_session_interfaces_offer(ConcordiaSession *session, uint32 number)
   values.field_get = c_session_field_get;
   PROTEUS_PROVIDE(session->loader, ConcordiaValues, &values);
 
-  hooks.context       = &session->callers[number];
+  hooks.context       = nexus_data_list_at(session->callers, number);
   hooks.point_declare = c_session_point_declare;
   hooks.hook_add      = c_session_hook_add;
   hooks.point_get     = c_session_point_get;
@@ -347,7 +341,7 @@ Summary: connects each interface the admitted plugin of entry number requires to
   one the host offers is refused too.
 */
 static NexusError *c_session_plugin_connect(ConcordiaSession *session, uint32 number) {
-  const CSessionEntry   *entry   = &session->entries[number];
+  const CSessionEntry   *entry   = c_session_entry_get(session, number);
   NexusError            *refusal = NEXUS_PROGRAM_ERROR_SUCCESS();
   NexusError            *error;
   ProteusPluginInterface declared;
@@ -363,7 +357,7 @@ static NexusError *c_session_plugin_connect(ConcordiaSession *session, uint32 nu
     }
 
     for (other = number; other > 0U; other--) {
-      const CSessionEntry *provider = &session->entries[other - 1U];
+      const CSessionEntry *provider = c_session_entry_get(session, other - 1U);
 
       if (provider->plugin == NULL || !c_session_package_depends(entry->package, provider->package) ||
           !c_session_plugin_provides(session, provider->plugin, declared.declaration.identifier)) {
@@ -408,7 +402,7 @@ static const char *c_session_error_describe(NexusDataArena *arena, const NexusEr
   }
 
   return root == said ? nexus_data_arena_string_copy(arena, said->message)
-                      : nexus_data_arena_string_format(arena, C_SESSION_ROOT, said->message, root->message);
+                      : nexus_data_arena_string_format(arena, "%s: %s", said->message, root->message);
 }
 
 /*
@@ -449,7 +443,7 @@ static void c_session_plugin_admit(ConcordiaSession *session, CSessionEntry *ent
   }
 
   if (error->code == GLOBAL_PROTEUS_LIBRARY_DIGEST_MISMATCH) {
-    *out_fault = nexus_data_arena_string_format(&session->arena, C_FAULT_DIFFERS, name);
+    *out_fault = nexus_data_arena_string_format(&session->arena, "\"%s\" differs from its hash", name);
   } else if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
     *out_fault = c_session_error_describe(&session->arena, error);
   }
@@ -473,7 +467,7 @@ static const char *c_session_plugin_check(ConcordiaSession *session, const CSess
   }
 
   if (recorded == NULL) {
-    return C_FAULT_INTERFACES_DIFFER;
+    return "the binary's interfaces differ from the manifest's";
   }
 
   /* Both are written the same way, so equal records are equal text. */
@@ -492,7 +486,7 @@ static const char *c_session_plugin_check(ConcordiaSession *session, const CSess
   if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
     fault = c_session_error_describe(&session->arena, error);
   } else if (!nexus_strings_string_equals(nexus_strings_string_builder_string_get(&declared), nexus_strings_string_builder_string_get(&listed))) {
-    fault = C_FAULT_INTERFACES_DIFFER;
+    fault = "the binary's interfaces differ from the manifest's";
   }
 
   nexus_strings_string_builder_destroy(&declared);
@@ -508,7 +502,7 @@ Summary: admits, checks, connects and starts the binary of entry number, naming
   the caller to destroy. An error is the journal's.
 */
 static NexusError *c_session_plugin_start(ConcordiaSession *session, uint32 number, const NexusPath *journal, const char **out_fault) {
-  CSessionEntry *entry = &session->entries[number];
+  CSessionEntry *entry = c_session_entry_get(session, number);
   NexusError    *refusal;
   NexusError    *error;
 
@@ -554,20 +548,22 @@ static NexusError *c_session_plugin_start(ConcordiaSession *session, uint32 numb
 Summary: TRUE when the plan says that a forced order runs against this
   requirement of entry number, so what meets it starts later.
 */
-static boolean c_session_requirement_is_waived(const CSessionEntry *entries, uint32 entry_count, uint32 number, const ConcordiaIssues *planned,
-                                               const char *name) {
+static boolean c_session_requirement_is_waived(const ConcordiaSession *session, uint32 number, const ConcordiaIssues *planned, const char *name) {
   uint32 i;
   uint32 other;
 
   for (i = 0U; i < planned->count; i++) {
     const ConcordiaIssue *issue = &planned->items[i];
 
-    if (issue->kind != CIK_CYCLE || !issue->is_overridden || !nexus_strings_string_equals(issue->package, entries[number].package->identifier)) {
+    if (issue->kind != CIK_CYCLE || !issue->is_overridden ||
+        !nexus_strings_string_equals(issue->package, c_session_entry_get(session, number)->package->identifier)) {
       continue;
     }
 
-    for (other = number + 1U; other < entry_count; other++) {
-      if (nexus_strings_string_equals(entries[other].package->identifier, issue->other) && c_session_package_is_named(entries[other].package, name)) {
+    for (other = number + 1U; other < c_session_entry_count(session); other++) {
+      const ConcordiaPackage *later = c_session_entry_get(session, other)->package;
+
+      if (nexus_strings_string_equals(later->identifier, issue->other) && c_session_package_is_named(later, name)) {
         return TRUE;
       }
     }
@@ -581,7 +577,7 @@ Summary: TRUE when every requirement of entry number loaded. Otherwise the entry
   is left out, which becomes an issue naming the requirement and the root.
 */
 static boolean c_session_requirements_check(ConcordiaSession *session, uint32 number, const ConcordiaIssues *planned) {
-  CSessionEntry   *entry    = &session->entries[number];
+  CSessionEntry   *entry    = c_session_entry_get(session, number);
   const NexusJson *required = nexus_json_member_get(entry->package->manifest, C_MEMBER_REQUIRES);
   ConcordiaIssue   issue;
   const char      *name;
@@ -602,15 +598,17 @@ static boolean c_session_requirements_check(ConcordiaSession *session, uint32 nu
 
     /* One of several providers of a name is enough. */
     for (other = 0U; other < number; other++) {
-      if (!c_session_package_is_named(session->entries[other].package, name)) {
+      const CSessionEntry *met = c_session_entry_get(session, other);
+
+      if (!c_session_package_is_named(met->package, name)) {
         continue;
       }
 
-      has_loaded = has_loaded || session->entries[other].cause == NULL;
-      cause      = cause == NULL ? session->entries[other].cause : cause;
+      has_loaded = has_loaded || met->cause == NULL;
+      cause      = cause == NULL ? met->cause : cause;
     }
 
-    if (has_loaded || (cause == NULL && c_session_requirement_is_waived(session->entries, session->entry_count, number, planned, name))) {
+    if (has_loaded || (cause == NULL && c_session_requirement_is_waived(session, number, planned, name))) {
       continue;
     }
 
@@ -627,7 +625,7 @@ static boolean c_session_requirements_check(ConcordiaSession *session, uint32 nu
 
 /* Summary: an issue for a plugin that did not start, which is released. */
 static NexusError *c_session_entry_fail(ConcordiaSession *session, uint32 number, const char *detail) {
-  CSessionEntry *entry = &session->entries[number];
+  CSessionEntry *entry = c_session_entry_get(session, number);
   ConcordiaIssue issue;
   NexusError    *error = NEXUS_PROGRAM_ERROR_SUCCESS();
 
@@ -671,28 +669,33 @@ NexusError *concordia_session_start(const ConcordiaCatalog *catalog, const Conco
   session = (ConcordiaSession *)nexus_data_arena_allocate(c_catalog_arena_get(catalog), NEXUS_SIZEOF(*session));
   nexus_memory_bytes_clear(session, NEXUS_SIZEOF(*session));
   nexus_data_arena_initialize(&session->arena);
-  session->loader      = loader;
-  session->entry_count = plan->count;
-  session->entries     = (CSessionEntry *)nexus_data_arena_allocate(&session->arena, (uint_large)plan->count * NEXUS_SIZEOF(*session->entries));
-
-  session->callers =
-      (CSessionCaller *)nexus_data_arena_allocate(c_catalog_arena_get(catalog), ((uint_large)plan->count + 1U) * NEXUS_SIZEOF(*session->callers));
+  session->loader  = loader;
+  session->entries = nexus_data_list_create_in_arena(&session->arena, NEXUS_SIZEOF(CSessionEntry), plan->count);
+  session->issues  = nexus_data_list_create_in_arena(&session->arena, NEXUS_SIZEOF(ConcordiaIssue), 0U);
+  session->callers = nexus_data_list_create_in_arena(c_catalog_arena_get(catalog), NEXUS_SIZEOF(CSessionCaller), (uint_large)plan->count + 1U);
+  c_hooks_initialize(&session->arena, &session->hooks);
 
   for (i = 0U; i <= plan->count; i++) {
-    session->callers[i].session = session;
-    session->callers[i].entry   = i;
+    CSessionCaller caller;
+
+    caller.session = session;
+    caller.entry   = i;
+    (void)nexus_data_list_append(session->callers, &caller);
   }
 
   for (i = 0U; i < plan->count; i++) {
-    session->entries[i].package = concordia_catalog_package_get(catalog, plan->order[i]);
-    session->entries[i].plugin  = NULL;
-    session->entries[i].cause   = NULL;
+    CSessionEntry entry;
+
+    entry.package = concordia_catalog_package_get(catalog, plan->order[i]);
+    entry.plugin  = NULL;
+    entry.cause   = NULL;
+    (void)nexus_data_list_append(session->entries, &entry);
   }
 
   c_session_interfaces_offer(session, plan->count);
 
   for (i = 0U; i < plan->count; i++) {
-    if (!c_session_requirements_check(session, i, &plan->issues) || !session->entries[i].package->has_binary) {
+    if (!c_session_requirements_check(session, i, &plan->issues) || !c_session_entry_get(session, i)->package->has_binary) {
       continue;
     }
 
@@ -719,7 +722,8 @@ NexusError *concordia_session_start(const ConcordiaCatalog *catalog, const Conco
     if (stop_error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
       *out_session = session;
 
-      return NEXUS_PROGRAM_ERRORS_WRAP(error, c_session_error_said(stop_error)->code, C_SESSION_STUCK, c_session_error_said(stop_error)->message);
+      return NEXUS_PROGRAM_ERRORS_WRAP(error, c_session_error_said(stop_error)->code, "the start failed, and a plugin did not unload: %s",
+                                       c_session_error_said(stop_error)->message);
     }
 
     return error;
@@ -740,9 +744,11 @@ NexusError *concordia_session_start(const ConcordiaCatalog *catalog, const Conco
 boolean c_session_package_is_left_out(const ConcordiaSession *session, const char *identifier) {
   uint32 i;
 
-  for (i = 0U; i < session->entry_count; i++) {
-    if (nexus_strings_string_equals(session->entries[i].package->identifier, identifier)) {
-      return session->entries[i].cause != NULL;
+  for (i = 0U; i < c_session_entry_count(session); i++) {
+    const CSessionEntry *entry = c_session_entry_get(session, i);
+
+    if (nexus_strings_string_equals(entry->package->identifier, identifier)) {
+      return entry->cause != NULL;
     }
   }
 
@@ -754,8 +760,8 @@ ConcordiaIssues concordia_session_issues_get(const ConcordiaSession *session) {
 
   NEXUS_PROGRAM_PRECONDITION(session != NULL, "concordia_session_issues_get: NULL session");
 
-  issues.items = session->issues;
-  issues.count = session->issue_count;
+  issues.items = (const ConcordiaIssue *)nexus_data_list_data_get_const(session->issues);
+  issues.count = (uint32)nexus_data_list_length_get(session->issues);
 
   return issues;
 }
@@ -765,9 +771,11 @@ PPlugin *concordia_session_plugin_get(const ConcordiaSession *session, const cha
 
   NEXUS_PROGRAM_PRECONDITION(session != NULL && identifier != NULL, "concordia_session_plugin_get: NULL argument");
 
-  for (i = 0U; i < session->entry_count; i++) {
-    if (nexus_strings_string_equals(session->entries[i].package->identifier, identifier)) {
-      return session->entries[i].plugin;
+  for (i = 0U; i < c_session_entry_count(session); i++) {
+    const CSessionEntry *entry = c_session_entry_get(session, i);
+
+    if (nexus_strings_string_equals(entry->package->identifier, identifier)) {
+      return entry->plugin;
     }
   }
 
@@ -780,18 +788,20 @@ NexusError *concordia_session_stop(ConcordiaSession *session) {
 
   NEXUS_PROGRAM_PRECONDITION(session != NULL, "concordia_session_stop: NULL session");
 
-  for (i = session->entry_count; i > 0U; i--) {
-    if (session->entries[i - 1U].plugin == NULL) {
+  for (i = c_session_entry_count(session); i > 0U; i--) {
+    CSessionEntry *entry = c_session_entry_get(session, i - 1U);
+
+    if (entry->plugin == NULL) {
       continue;
     }
 
-    error = proteus_plugin_loader_plugin_destroy(session->loader, session->entries[i - 1U].plugin);
+    error = proteus_plugin_loader_plugin_destroy(session->loader, entry->plugin);
 
     if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
       return error;
     }
 
-    session->entries[i - 1U].plugin = NULL;
+    entry->plugin = NULL;
     c_hooks_forget(&session->hooks, i - 1U);
   }
 

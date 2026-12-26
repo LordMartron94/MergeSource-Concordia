@@ -3,16 +3,6 @@
 #include "../concordia.h"
 #include "./c_internal.h"
 
-#define C_FAULT_NAME       "it needs a name as \"%s\""
-#define C_FAULT_UNWANTED   "it takes no \"%s\""
-#define C_FAULT_ABSENT     "it needs a \"%s\""
-#define C_FAULT_NOT_OBJECT "it is not an object"
-#define C_FAULT_OPERATION  "\"op\" is not an operation"
-#define C_FAULT_NOT_RECORD "the \"value\" of a record is not an object"
-#define C_FAULT_NOT_NUMBER "the \"value\" is not a number"
-#define C_FAULT_NOT_ARRAY  "not an array of operations"
-#define C_FAULT_SEALED     "its package is sealed, and only a local package is appended to"
-
 /* The members of one operation. */
 #define C_MEMBER_OPERATION "op"
 #define C_MEMBER_TYPE      "type"
@@ -37,7 +27,7 @@ static const char *c_patch_presence_check(NexusDataArena *arena, const NexusJson
     return NULL;
   }
 
-  return nexus_data_arena_string_format(arena, is_taken ? C_FAULT_ABSENT : C_FAULT_UNWANTED, member);
+  return nexus_data_arena_string_format(arena, is_taken ? "it needs a \"%s\"" : "it takes no \"%s\"", member);
 }
 
 const char *c_patch_operation_read(NexusDataArena *arena, const NexusJson *entry, CPatchOperation *out_operation) {
@@ -53,7 +43,7 @@ const char *c_patch_operation_read(NexusDataArena *arena, const NexusJson *entry
   nexus_memory_bytes_clear(out_operation, NEXUS_SIZEOF(*out_operation));
 
   if (entry->kind != NJK_OBJECT) {
-    return C_FAULT_NOT_OBJECT;
+    return "it is not an object";
   }
 
   /* Only the names are a form's to check; what each operation takes is below. */
@@ -72,7 +62,7 @@ const char *c_patch_operation_read(NexusDataArena *arena, const NexusJson *entry
   }
 
   if (operation == NEXUS_SIZEOF(c_patch_forms) / NEXUS_SIZEOF(c_patch_forms[0])) {
-    return C_FAULT_OPERATION;
+    return "\"op\" is not an operation";
   }
 
   form                     = &c_patch_forms[operation];
@@ -83,11 +73,11 @@ const char *c_patch_operation_read(NexusDataArena *arena, const NexusJson *entry
   out_operation->value     = nexus_json_member_get(entry, C_MEMBER_VALUE);
 
   if (out_operation->type == NULL || out_operation->type[0] == '\0') {
-    return nexus_data_arena_string_format(arena, C_FAULT_NAME, C_MEMBER_TYPE);
+    return nexus_data_arena_string_format(arena, "it needs a name as \"%s\"", C_MEMBER_TYPE);
   }
 
   if (out_operation->record == NULL || out_operation->record[0] == '\0') {
-    return nexus_data_arena_string_format(arena, C_FAULT_NAME, C_MEMBER_RECORD);
+    return nexus_data_arena_string_format(arena, "it needs a name as \"%s\"", C_MEMBER_RECORD);
   }
 
   fault = c_patch_presence_check(arena, nexus_json_member_get(entry, C_MEMBER_FIELD), C_MEMBER_FIELD, form->takes_field);
@@ -101,15 +91,15 @@ const char *c_patch_operation_read(NexusDataArena *arena, const NexusJson *entry
   }
 
   if (form->takes_field && (out_operation->field == NULL || out_operation->field[0] == '\0')) {
-    return nexus_data_arena_string_format(arena, C_FAULT_NAME, C_MEMBER_FIELD);
+    return nexus_data_arena_string_format(arena, "it needs a name as \"%s\"", C_MEMBER_FIELD);
   }
 
   if (out_operation->operation == COP_ADD_RECORD && out_operation->value->kind != NJK_OBJECT) {
-    return C_FAULT_NOT_RECORD;
+    return "the \"value\" of a record is not an object";
   }
 
   if ((out_operation->operation == COP_ADD || out_operation->operation == COP_MULTIPLY) && out_operation->value->kind != NJK_NUMBER) {
-    return C_FAULT_NOT_NUMBER;
+    return "the \"value\" is not a number";
   }
 
   return NULL;
@@ -216,7 +206,8 @@ static NexusError *c_patch_package_check(NexusDataArena *arena, const NexusPath 
   }
 
   if (is_listed || is_signed) {
-    return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_CONCORDIA_LIBRARY_SEALED_PACKAGE, C_REFUSAL, patch_file->buffer, C_FAULT_SEALED);
+    return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_CONCORDIA_LIBRARY_SEALED_PACKAGE, "'%s': %s", patch_file->buffer,
+                                       "its package is sealed, and only a local package is appended to");
   }
 
   return NEXUS_PROGRAM_ERROR_SUCCESS();
@@ -250,7 +241,7 @@ static NexusError *c_patch_file_build(NexusDataArena *arena, const NexusPath *pa
   }
 
   if (entries->kind != NJK_ARRAY) {
-    return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_CONCORDIA_LIBRARY_REFUSED_PATCH, C_REFUSAL, patch_file->buffer, C_FAULT_NOT_ARRAY);
+    return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_CONCORDIA_LIBRARY_REFUSED_PATCH, "'%s': %s", patch_file->buffer, "not an array of operations");
   }
 
   error = c_patch_entries_write(entries, operation, builder);
@@ -267,7 +258,7 @@ static NexusError *c_patch_file_build(NexusDataArena *arena, const NexusPath *pa
   fault = c_patch_operation_read(arena, written->items[entries->count], &checked);
 
   if (fault != NULL) {
-    return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_CONCORDIA_LIBRARY_REFUSED_PATCH, C_REFUSAL, patch_file->buffer, fault);
+    return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_CONCORDIA_LIBRARY_REFUSED_PATCH, "'%s': %s", patch_file->buffer, fault);
   }
 
   return NEXUS_PROGRAM_ERROR_SUCCESS();

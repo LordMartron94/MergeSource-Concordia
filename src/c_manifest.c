@@ -4,16 +4,6 @@
 #include "../concordia.h"
 #include "./c_internal.h"
 
-#define C_FAULT_NOT_AMONG  "\"%s\" is not among \"files\""
-#define C_FAULT_ABSENT     "there is no \"%s\""
-#define C_FAULT_UNKNOWN    "unknown member \"%s\""
-#define C_FAULT_WRONG_FORM "\"%s\" has the wrong form"
-#define C_FAULT_NO_DIGEST  "\"%s\" has no SHA-256 digest"
-#define C_FAULT_LEAVES     "the path \"%s\" leaves the package directory"
-#define C_FAULT_FORMAT     "the format number \"concordia\" is not 1"
-#define C_FAULT_NOT_OBJECT "concordia.json is not an object"
-#define C_FAULT_PARTIES    "the incompatibility \"%s\" needs parties of two or more different identifiers"
-
 #define C_IDENTIFIER_LENGTH_MAX PROTEUS_PLUGIN_IDENTIFIER_LENGTH_MAX
 #define C_SEVERITY_WARNS        "warns"
 #define C_PATH_PART_HERE        "."
@@ -93,7 +83,7 @@ static const char *c_manifest_value_check(NexusDataArena *arena, const NexusJson
   switch (member->kind) {
   case CMK_FORMAT:
     if (value->kind != NJK_NUMBER || value->integer != C_FORMAT_NUMBER) {
-      return C_FAULT_FORMAT;
+      return "the format number \"concordia\" is not 1";
     }
 
     return NULL;
@@ -153,11 +143,11 @@ static const char *c_manifest_value_check(NexusDataArena *arena, const NexusJson
 
     for (i = 0U; is_valid && i < value->count; i++) {
       if (!c_manifest_path_is_inside(value->keys[i])) {
-        return nexus_data_arena_string_format(arena, C_FAULT_LEAVES, value->keys[i]);
+        return nexus_data_arena_string_format(arena, "the path \"%s\" leaves the package directory", value->keys[i]);
       }
 
       if (value->items[i]->kind != NJK_STRING || !nexus_hash_digest_parse(value->items[i]->text, digest, NEXUS_SIZEOF(digest))) {
-        return nexus_data_arena_string_format(arena, C_FAULT_NO_DIGEST, value->keys[i]);
+        return nexus_data_arena_string_format(arena, "\"%s\" has no SHA-256 digest", value->keys[i]);
       }
     }
 
@@ -166,7 +156,7 @@ static const char *c_manifest_value_check(NexusDataArena *arena, const NexusJson
     NEXUS_PROGRAM_PANIC("unknown CMemberKind %u", (uint32)member->kind);
   }
 
-  return is_valid ? NULL : nexus_data_arena_string_format(arena, C_FAULT_WRONG_FORM, member->name);
+  return is_valid ? NULL : nexus_data_arena_string_format(arena, "\"%s\" has the wrong form", member->name);
 }
 
 const char *c_manifest_form_check(NexusDataArena *arena, const NexusJson *object, const CMember *members) {
@@ -183,7 +173,7 @@ const char *c_manifest_form_check(NexusDataArena *arena, const NexusJson *object
     }
 
     if (member->name == NULL) {
-      return nexus_data_arena_string_format(arena, C_FAULT_UNKNOWN, object->keys[i]);
+      return nexus_data_arena_string_format(arena, "unknown member \"%s\"", object->keys[i]);
     }
   }
 
@@ -192,7 +182,7 @@ const char *c_manifest_form_check(NexusDataArena *arena, const NexusJson *object
 
     if (value == NULL) {
       if (member->is_required) {
-        return nexus_data_arena_string_format(arena, C_FAULT_ABSENT, member->name);
+        return nexus_data_arena_string_format(arena, "there is no \"%s\"", member->name);
       }
 
       continue;
@@ -226,7 +216,8 @@ static const char *c_manifest_parties_check(NexusDataArena *arena, const NexusJs
     }
 
     if (at >= parties->count) {
-      return nexus_data_arena_string_format(arena, C_FAULT_PARTIES, nexus_json_member_text_get(entries->items[i], C_MEMBER_ID));
+      return nexus_data_arena_string_format(arena, "the incompatibility \"%s\" needs parties of two or more different identifiers",
+                                            nexus_json_member_text_get(entries->items[i], C_MEMBER_ID));
     }
   }
 
@@ -237,7 +228,7 @@ const char *c_manifest_check(NexusDataArena *arena, const NexusJson *manifest) {
   const char *fault;
 
   if (manifest->kind != NJK_OBJECT) {
-    return C_FAULT_NOT_OBJECT;
+    return "concordia.json is not an object";
   }
 
   fault = c_manifest_form_check(arena, manifest, c_manifest_members);
@@ -265,7 +256,7 @@ const char *c_manifest_references_check(NexusDataArena *arena, const NexusJson *
     }
 
     if (file == file_count) {
-      return nexus_data_arena_string_format(arena, C_FAULT_NOT_AMONG, named);
+      return nexus_data_arena_string_format(arena, "\"%s\" is not among \"files\"", named);
     }
   }
 

@@ -32,24 +32,12 @@
 #define C_MEMBER_POINT             "point"
 #define C_MEMBER_REPLACES          "replaces"
 
-#define C_QUOTE   "\""       /* around a name in a fault */
-#define C_REFUSAL "'%s': %s" /* a file or directory, and why it is refused */
-
-#define C_FAULT_DIFFERS "\"%s\" differs from its hash" /* a file of a package */
-
-#define C_FAULT_NOT_INSTALLED "it is not installed" /* what a profile enables and no catalog has */
-
-/* Why packages cannot load together, as a plan and a proposal both say it. */
-#define C_FAULT_EXCLUSIVE    "only one package may provide %s"
-#define C_FAULT_NAME_TAKEN   "%s is both a package and a provided name"
+/* concordia_issue_format tells this detail from a range by its text. */
 #define C_FAULT_NAME_VERSION "a provided name takes no version range"
 
 #define C_FORMAT_NUMBER 1 /* of a manifest and of a profile */
 
 #define C_SEVERITY_BREAKS "breaks" /* an incompatibility that leaves a party out */
-
-/* What sealing refuses and a session reports about a binary of another package. */
-#define C_FAULT_IDENTITY "the binary records another identifier or version than the manifest"
 
 /* A patch file as it was verified, so that the bytes used are those. */
 typedef struct CPatch {
@@ -62,8 +50,7 @@ typedef struct CPatch {
 typedef struct CPackage {
   ConcordiaPackage package;
 
-  CPatch *patches; /* in manifest order */
-  uint32  patch_count;
+  NexusDataList *patches; /* CPatch, in manifest order */
 } CPackage;
 
 /* What verifying one directory found: a package, or why there is none. */
@@ -171,7 +158,7 @@ Summary: writes what an admitted plugin declares, as a manifest's "interfaces"
 */
 extern void c_interfaces_write(NexusJsonWriter *writer, PPluginLoader *loader, PPlugin *plugin);
 
-/* Summary: NULL when the admitted plugin records this identifier and version, else C_FAULT_IDENTITY. */
+/* Summary: NULL when the admitted plugin records this identifier and version, else that it does not. */
 extern const char *c_interfaces_identity_check(PPluginLoader *loader, PPlugin *plugin, const char *identifier, NexusSemanticVersion version);
 
 /* ---------------------------------------------------------------------------- */
@@ -211,25 +198,22 @@ typedef struct CHook {
   boolean is_replacement; /* what the manifest says of it */
 } CHook;
 
-/* A zeroed one is empty. */
 typedef struct CHooks {
-  CHookPoint *points;
-  uint32      point_count;
-  uint32      point_capacity;
-
-  CHook *items;
-  uint32 count;
-  uint32 capacity;
+  NexusDataList *points; /* CHookPoint */
+  NexusDataList *items;  /* CHook */
 } CHooks;
+
+/* Summary: empties hooks into lists of the arena. */
+extern void c_hooks_initialize(NexusDataArena *arena, CHooks *hooks);
 
 /* Summary: the point of that name, or NULL. */
 extern const CHookPoint *c_hooks_point_find(const CHooks *hooks, const char *name);
 
 /* Summary: appends a copy of point, whose name outlives hooks. */
-extern void c_hooks_point_add(NexusDataArena *arena, CHooks *hooks, const CHookPoint *point);
+extern void c_hooks_point_add(CHooks *hooks, const CHookPoint *point);
 
 /* Summary: appends a copy of hook, whose point is declared. */
-extern void c_hooks_add(NexusDataArena *arena, CHooks *hooks, const CHook *hook);
+extern void c_hooks_add(CHooks *hooks, const CHook *hook);
 
 /* Summary: gives each hook its next link: the hook added before it on its point, or the original. */
 extern void c_hooks_link(const CHooks *hooks);

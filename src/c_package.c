@@ -4,20 +4,6 @@
 #include "../concordia.h"
 #include "./c_internal.h"
 
-#define C_FAULT_NOT_LISTED  "\"%s\" is not listed in \"files\""
-#define C_FAULT_MISSING     "\"%s\" is missing"
-#define C_FAULT_LINK        "\"%s\" is a link"
-#define C_FAULT_NOT_FILE    "\"%s\" is not a regular file"
-#define C_FAULT_NOT_JSON    "concordia.json is not valid JSON (%s)"
-#define C_FAULT_UNPARSED    "concordia.json is not valid JSON"
-#define C_FAULT_TOO_LONG    "a path in it is too long"
-#define C_SEAL_NOT_RESTORED "the signature could not be written (%s), and the manifest could not be restored"
-#define C_FAULT_NO_MANIFEST "there is no concordia.json"
-#define C_FAULT_RUNTIME     "a package with a binary needs a Proteus runtime to be sealed"
-#define C_SEAL_NOT_FILE     "'%s': \"%s\" is a link or not a regular file"
-#define C_FAULT_LOCAL_CODE  "a local package holds data only, and this one names a binary"
-#define C_FAULT_PRESENT     "there is a concordia.json already"
-
 /* The new, empty local package that concordia_package_local_create writes. */
 #define C_LOCAL_PATCH_DIRECTORY "patches"
 #define C_LOCAL_PATCH_FILE      C_LOCAL_PATCH_DIRECTORY "/local.json"
@@ -33,7 +19,7 @@ static const NexusJson *c_package_manifest_parse(NexusDataArena *arena, const ch
   error = nexus_json_parse(arena, text, size, &manifest);
 
   if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
-    out_verification->detail = nexus_data_arena_string_format(arena, C_FAULT_NOT_JSON, error->message);
+    out_verification->detail = nexus_data_arena_string_format(arena, "concordia.json is not valid JSON (%s)", error->message);
 
     return NULL;
   }
@@ -66,8 +52,7 @@ static CPackage *c_package_create(NexusDataArena *arena, const NexusJson *manife
   package->package.manifest   = manifest;
   package->package.directory  = NULL;
   package->package.is_signed  = FALSE;
-  package->patches            = NULL;
-  package->patch_count        = 0U;
+  package->patches            = nexus_data_list_create_in_arena(arena, NEXUS_SIZEOF(CPatch), 0U);
   (void)c_version_parse(nexus_json_member_text_get(manifest, C_MEMBER_VERSION), &package->package.version);
 
   return package;
@@ -89,16 +74,18 @@ static boolean c_package_file_is_content(const NexusFilesystemEntry *file) {
 static NexusError *c_package_local_patches_read(NexusDataArena *arena, const NexusPath *directory, CPackage *package) {
   NexusError *error;
   byte       *bytes;
-  uint32      i;
+  uint_large  i;
 
-  for (i = 0U; i < package->patch_count; i++) {
-    error = nexus_filesystem_bytes_read_beneath(arena, directory, package->patches[i].path, &bytes, &package->patches[i].size);
+  for (i = 0U; i < nexus_data_list_length_get(package->patches); i++) {
+    CPatch *patch = (CPatch *)nexus_data_list_at(package->patches, i);
+
+    error = nexus_filesystem_bytes_read_beneath(arena, directory, patch->path, &bytes, &patch->size);
 
     if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
       return error;
     }
 
-    package->patches[i].text = (const char *)bytes;
+    patch->text = (const char *)bytes;
   }
 
   return NEXUS_PROGRAM_ERROR_SUCCESS();
@@ -108,25 +95,26 @@ static NexusError *c_package_local_patches_read(NexusDataArena *arena, const Nex
 Summary: what a local package's manifest names that it may not or does not
   hold, or NULL. Its "files" are not read.
 */
-static const char *c_package_local_check(NexusDataArena *arena, const NexusJson *manifest, const NexusFilesystemEntry *files, uint32 file_count) {
-  const char **present;
-  uint32       present_count = 0U;
-  uint32       i;
+static const char *c_package_local_check(NexusDataArena *arena, const NexusJson *manifest, const NexusDataList *files) {
+  NexusDataList *present;
+  uint_large     i;
 
   if (nexus_json_member_get(manifest, C_MEMBER_BINARY) != NULL) {
-    return C_FAULT_LOCAL_CODE;
+    return "a local package holds data only, and this one names a binary";
   }
 
-  present = (const char **)nexus_data_arena_allocate(arena, (uint_large)file_count * NEXUS_SIZEOF(*present));
+  present = nexus_data_list_create_in_arena(arena, NEXUS_SIZEOF(const char *), 0U);
 
-  for (i = 0U; i < file_count; i++) {
-    if (c_package_file_is_content(&files[i])) {
-      present[present_count] = files[i].path;
-      present_count++;
+  for (i = 0U; i < nexus_data_list_length_get(files); i++) {
+    const NexusFilesystemEntry *file = (const NexusFilesystemEntry *)nexus_data_list_at_const(files, i);
+
+    if (c_package_file_is_content(file)) {
+      (void)nexus_data_list_append_pointer(present, file->path);
     }
   }
 
-  return c_manifest_references_check(arena, manifest, present, present_count);
+  return c_manifest_references_check(arena, manifest, (const char *const *)nexus_data_list_data_get_const(present),
+                                     (uint32)nexus_data_list_length_get(present));
 }
 
 /* Summary: reads a file of a package into the arena, with its SHA-256. */
@@ -142,47 +130,50 @@ static NexusError *c_package_file_read(NexusDataArena *arena, const NexusPath *d
 }
 
 /* Summary: hashes each file and holds it against the list, both sorted by path. */
-static NexusError *c_package_files_verify(NexusDataArena *arena, const NexusPath *directory, const NexusFilesystemEntry *files, uint32 file_count,
+static NexusError *c_package_files_verify(NexusDataArena *arena, const NexusPath *directory, const NexusDataList *files,
                                           const NexusJson *listed_files, CPackage *package, const char **out_fault) {
   NexusDataArena scratch;
-  NexusDataArray view;
+  NexusDataList *listed;
   NexusError    *error;
-  CListed       *listed;
   byte           digest[NEXUS_HASH_SHA256_SIZE];
   byte          *bytes;
   uint_large     size;
-
-  uint32 listed_count = listed_files == NULL ? 0U : listed_files->count;
-  uint32 next         = 0U;
-  uint32 patch;
-  uint32 i;
-  int32  order;
+  uint_large     listed_count = listed_files == NULL ? 0U : listed_files->count;
+  uint_large     next         = 0U;
+  uint_large     patch;
+  uint_large     i;
+  int32          order;
 
   *out_fault = NULL;
-  listed     = (CListed *)nexus_data_arena_allocate(arena, (uint_large)listed_count * NEXUS_SIZEOF(*listed));
+  listed     = nexus_data_list_create_in_arena(arena, NEXUS_SIZEOF(CListed), listed_count);
 
   for (i = 0U; i < listed_count; i++) {
-    listed[i].path = listed_files->keys[i];
+    CListed file;
 
-    if (!nexus_hash_digest_parse(listed_files->items[i]->text, listed[i].digest, NEXUS_SIZEOF(listed[i].digest))) {
-      NEXUS_PROGRAM_PANIC("\"%s\" passed the manifest check without a digest", listed[i].path);
+    file.path = listed_files->keys[i];
+
+    if (!nexus_hash_digest_parse(listed_files->items[i]->text, file.digest, NEXUS_SIZEOF(file.digest))) {
+      NEXUS_PROGRAM_PANIC("\"%s\" passed the manifest check without a digest", file.path);
     }
+
+    (void)nexus_data_list_append(listed, &file);
   }
 
-  if (listed_count > 1U) {
-    view = nexus_data_array_view_create(listed, NEXUS_SIZEOF(listed[0]), listed_count);
-    nexus_data_array_sort(&view, nexus_strings_string_pointer_compare, NULL);
-  }
+  nexus_data_list_sort(listed, nexus_strings_string_pointer_compare, NULL);
 
-  for (i = 0U; i < file_count; i++) {
-    if (!c_package_file_is_content(&files[i])) {
+  for (i = 0U; i < nexus_data_list_length_get(files); i++) {
+    const NexusFilesystemEntry *file = (const NexusFilesystemEntry *)nexus_data_list_at_const(files, i);
+    const CListed              *expected;
+
+    if (!c_package_file_is_content(file)) {
       continue;
     }
 
-    order = next < listed_count ? nexus_strings_string_compare(files[i].path, listed[next].path) : -1;
+    expected = next < listed_count ? (const CListed *)nexus_data_list_at_const(listed, next) : NULL;
+    order    = expected != NULL ? nexus_strings_string_compare(file->path, expected->path) : -1;
 
     if (order < 0) {
-      *out_fault = nexus_data_arena_string_format(arena, C_FAULT_NOT_LISTED, files[i].path);
+      *out_fault = nexus_data_arena_string_format(arena, "\"%s\" is not listed in \"files\"", file->path);
 
       return NEXUS_PROGRAM_ERROR_SUCCESS();
     }
@@ -192,7 +183,7 @@ static NexusError *c_package_files_verify(NexusDataArena *arena, const NexusPath
     }
 
     nexus_data_arena_initialize(&scratch);
-    error = c_package_file_read(&scratch, directory, listed[next].path, &bytes, &size, digest);
+    error = c_package_file_read(&scratch, directory, expected->path, &bytes, &size, digest);
 
     if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
       nexus_data_arena_release(&scratch);
@@ -200,17 +191,19 @@ static NexusError *c_package_files_verify(NexusDataArena *arena, const NexusPath
       return error;
     }
 
-    for (patch = 0U; patch < package->patch_count; patch++) {
-      if (nexus_strings_string_equals(package->patches[patch].path, listed[next].path)) {
-        package->patches[patch].text = nexus_data_arena_text_copy(arena, (const char *)bytes, size);
-        package->patches[patch].size = size;
+    for (patch = 0U; patch < nexus_data_list_length_get(package->patches); patch++) {
+      CPatch *kept = (CPatch *)nexus_data_list_at(package->patches, patch);
+
+      if (nexus_strings_string_equals(kept->path, expected->path)) {
+        kept->text = nexus_data_arena_text_copy(arena, (const char *)bytes, size);
+        kept->size = size;
       }
     }
 
     nexus_data_arena_release(&scratch);
 
-    if (!nexus_memory_bytes_equal(digest, listed[next].digest, NEXUS_SIZEOF(digest))) {
-      *out_fault = nexus_data_arena_string_format(arena, C_FAULT_DIFFERS, listed[next].path);
+    if (!nexus_memory_bytes_equal(digest, expected->digest, NEXUS_SIZEOF(digest))) {
+      *out_fault = nexus_data_arena_string_format(arena, "\"%s\" differs from its hash", expected->path);
 
       return NEXUS_PROGRAM_ERROR_SUCCESS();
     }
@@ -219,7 +212,7 @@ static NexusError *c_package_files_verify(NexusDataArena *arena, const NexusPath
   }
 
   if (next < listed_count) {
-    *out_fault = nexus_data_arena_string_format(arena, C_FAULT_MISSING, listed[next].path);
+    *out_fault = nexus_data_arena_string_format(arena, "\"%s\" is missing", ((const CListed *)nexus_data_list_at_const(listed, next))->path);
   }
 
   return NEXUS_PROGRAM_ERROR_SUCCESS();
@@ -229,8 +222,7 @@ NexusError *c_package_verify(NexusDataArena *arena, const NexusPath *directory, 
   NexusError *error;
   NexusPath   resolved;
 
-  NexusFilesystemEntry *files      = NULL;
-  uint32                file_count = 0U;
+  NexusDataList *files = NULL;
 
   const NexusJson *manifest;
   const NexusJson *listed;
@@ -244,7 +236,7 @@ NexusError *c_package_verify(NexusDataArena *arena, const NexusPath *directory, 
   uint_large signature_size = 0U;
   boolean    has_manifest   = FALSE;
   boolean    has_signature  = FALSE;
-  uint32     i;
+  uint_large i;
 
   nexus_memory_bytes_clear(out_verification, NEXUS_SIZEOF(*out_verification));
   out_verification->kind = CIK_REJECTED_MANIFEST;
@@ -252,12 +244,12 @@ NexusError *c_package_verify(NexusDataArena *arena, const NexusPath *directory, 
   error = nexus_filesystem_path_resolve(directory, &resolved);
 
   if (error->code == GLOBAL_NEXUS_ERROR_SUCCESS) {
-    error = nexus_filesystem_directory_entries_collect(arena, &resolved, TRUE, &files, &file_count);
+    error = nexus_filesystem_directory_entries_collect(arena, &resolved, TRUE, &files);
   }
 
   /* A tree too deep to name is the package's fault, and not one that stops the caller. */
   if (error->code == GLOBAL_NEXUS_FILESYSTEM_ERROR_PATH_TOO_LONG) {
-    out_verification->detail = C_FAULT_TOO_LONG;
+    out_verification->detail = "a path in it is too long";
 
     return NEXUS_PROGRAM_ERROR_SUCCESS();
   }
@@ -266,25 +258,27 @@ NexusError *c_package_verify(NexusDataArena *arena, const NexusPath *directory, 
     return error;
   }
 
-  for (i = 0U; i < file_count; i++) {
-    if (files[i].type == NPT_SYMLINK) {
-      out_verification->detail = nexus_data_arena_string_format(arena, C_FAULT_LINK, files[i].path);
+  for (i = 0U; i < nexus_data_list_length_get(files); i++) {
+    const NexusFilesystemEntry *file = (const NexusFilesystemEntry *)nexus_data_list_at_const(files, i);
+
+    if (file->type == NPT_SYMLINK) {
+      out_verification->detail = nexus_data_arena_string_format(arena, "\"%s\" is a link", file->path);
 
       return NEXUS_PROGRAM_ERROR_SUCCESS();
     }
 
-    if (files[i].type != NPT_FILE && files[i].type != NPT_DIRECTORY) {
-      out_verification->detail = nexus_data_arena_string_format(arena, C_FAULT_NOT_FILE, files[i].path);
+    if (file->type != NPT_FILE && file->type != NPT_DIRECTORY) {
+      out_verification->detail = nexus_data_arena_string_format(arena, "\"%s\" is not a regular file", file->path);
 
       return NEXUS_PROGRAM_ERROR_SUCCESS();
     }
 
-    has_manifest  = has_manifest || (files[i].type == NPT_FILE && nexus_strings_string_equals(files[i].path, C_MANIFEST_FILE));
-    has_signature = has_signature || (files[i].type == NPT_FILE && nexus_strings_string_equals(files[i].path, C_SIGNATURE_FILE));
+    has_manifest  = has_manifest || (file->type == NPT_FILE && nexus_strings_string_equals(file->path, C_MANIFEST_FILE));
+    has_signature = has_signature || (file->type == NPT_FILE && nexus_strings_string_equals(file->path, C_SIGNATURE_FILE));
   }
 
   if (!has_manifest) {
-    out_verification->detail = C_FAULT_NO_MANIFEST;
+    out_verification->detail = "there is no concordia.json";
 
     return NEXUS_PROGRAM_ERROR_SUCCESS();
   }
@@ -304,7 +298,7 @@ NexusError *c_package_verify(NexusDataArena *arena, const NexusPath *directory, 
   listed = nexus_json_member_get(manifest, C_MEMBER_FILES);
 
   if (trust == NULL) {
-    fault = c_package_local_check(arena, manifest, files, file_count);
+    fault = c_package_local_check(arena, manifest, files);
   } else {
     fault = c_manifest_references_check(arena, manifest, listed == NULL ? NULL : listed->keys, listed == NULL ? 0U : listed->count);
   }
@@ -342,19 +336,21 @@ NexusError *c_package_verify(NexusDataArena *arena, const NexusPath *directory, 
   package->package.directory = nexus_data_arena_text_copy(arena, resolved.buffer, resolved.path_length);
   package->package.is_signed = trust != NULL && has_signature;
 
-  patches              = nexus_json_member_get(manifest, C_MEMBER_PATCHES);
-  package->patch_count = patches == NULL ? 0U : patches->count;
-  package->patches     = (CPatch *)nexus_data_arena_allocate(arena, (uint_large)package->patch_count * NEXUS_SIZEOF(*package->patches));
+  patches = nexus_json_member_get(manifest, C_MEMBER_PATCHES);
 
-  for (i = 0U; i < package->patch_count; i++) {
-    package->patches[i].path = patches->items[i]->text;
+  for (i = 0U; patches != NULL && i < patches->count; i++) {
+    CPatch patch;
+
+    nexus_memory_bytes_clear(&patch, NEXUS_SIZEOF(patch));
+    patch.path = patches->items[i]->text;
+    (void)nexus_data_list_append(package->patches, &patch);
   }
 
   if (trust == NULL) {
     error = c_package_local_patches_read(arena, &resolved, package);
     fault = NULL;
   } else {
-    error = c_package_files_verify(arena, &resolved, files, file_count, listed, package, &fault);
+    error = c_package_files_verify(arena, &resolved, files, listed, package, &fault);
   }
 
   if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
@@ -392,7 +388,7 @@ void c_package_memory_verify(NexusDataArena *arena, const char *manifest_json, c
   listed = nexus_json_member_get(manifest, C_MEMBER_FILES);
 
   if (fault == NULL && listed != NULL && listed->count > 0U) {
-    fault = nexus_data_arena_string_format(arena, C_FAULT_MISSING, listed->keys[0]);
+    fault = nexus_data_arena_string_format(arena, "\"%s\" is missing", listed->keys[0]);
   }
 
   if (fault != NULL) {
@@ -404,11 +400,12 @@ void c_package_memory_verify(NexusDataArena *arena, const char *manifest_json, c
   package = c_package_create(arena, manifest);
 
   if (patches_json != NULL) {
-    package->patches         = (CPatch *)nexus_data_arena_allocate(arena, NEXUS_SIZEOF(*package->patches));
-    package->patch_count     = 1U;
-    package->patches[0].path = NULL;
-    package->patches[0].size = nexus_strings_string_length_get(patches_json);
-    package->patches[0].text = nexus_data_arena_text_copy(arena, patches_json, package->patches[0].size);
+    CPatch patch;
+
+    patch.path = NULL;
+    patch.size = nexus_strings_string_length_get(patches_json);
+    patch.text = nexus_data_arena_text_copy(arena, patches_json, patch.size);
+    (void)nexus_data_list_append(package->patches, &patch);
   }
 
   out_verification->package = package;
@@ -445,7 +442,7 @@ static NexusError *c_package_interfaces_record(ProteusRuntime *proteus, const Ne
       nexus_json_writer_key(writer, C_MEMBER_INTERFACES);
       c_interfaces_write(writer, loader, plugin);
     } else {
-      error = NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_CONCORDIA_LIBRARY_REFUSED_MANIFEST, C_REFUSAL, directory->buffer, fault);
+      error = NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_CONCORDIA_LIBRARY_REFUSED_MANIFEST, "'%s': %s", directory->buffer, fault);
     }
 
     destroy_error = proteus_plugin_loader_plugin_destroy(loader, plugin);
@@ -464,22 +461,20 @@ static NexusError *c_package_interfaces_record(ProteusRuntime *proteus, const Ne
 Summary: writes the manifest with a fresh "files" for the walked files, hashing
   each, and "interfaces" for a binary.
 */
-static NexusError *c_package_manifest_write(NexusDataArena *arena, ProteusRuntime *proteus, const NexusPath *directory,
-                                            const NexusFilesystemEntry *files, uint32 file_count, const NexusJson *manifest,
-                                            NexusStringBuilder *builder) {
+static NexusError *c_package_manifest_write(NexusDataArena *arena, ProteusRuntime *proteus, const NexusPath *directory, const NexusDataList *files,
+                                            const NexusJson *manifest, NexusStringBuilder *builder) {
   NexusJsonWriter writer;
   NexusDataArena  scratch;
   NexusError     *error;
   byte            digest[NEXUS_HASH_SHA256_SIZE];
   char            hex[NEXUS_HASH_HEX_BUFFER_SIZE(NEXUS_HASH_SHA256_SIZE)];
-  const char    **listed;
+  NexusDataList  *listed;
   const char     *fault;
   byte           *bytes;
   uint_large      size;
-  uint32          listed_count = 0U;
-  uint32          i;
+  uint_large      i;
 
-  listed = (const char **)nexus_data_arena_allocate(arena, (uint_large)file_count * NEXUS_SIZEOF(*listed));
+  listed = nexus_data_list_create_in_arena(arena, NEXUS_SIZEOF(const char *), 0U);
   writer = nexus_json_writer_create(builder);
   nexus_json_writer_object_begin(&writer);
 
@@ -494,13 +489,15 @@ static NexusError *c_package_manifest_write(NexusDataArena *arena, ProteusRuntim
   nexus_json_writer_key(&writer, C_MEMBER_FILES);
   nexus_json_writer_object_begin(&writer);
 
-  for (i = 0U; i < file_count; i++) {
-    if (!c_package_file_is_content(&files[i])) {
+  for (i = 0U; i < nexus_data_list_length_get(files); i++) {
+    const NexusFilesystemEntry *file = (const NexusFilesystemEntry *)nexus_data_list_at_const(files, i);
+
+    if (!c_package_file_is_content(file)) {
       continue;
     }
 
     nexus_data_arena_initialize(&scratch);
-    error = c_package_file_read(&scratch, directory, files[i].path, &bytes, &size, digest);
+    error = c_package_file_read(&scratch, directory, file->path, &bytes, &size, digest);
 
     nexus_data_arena_release(&scratch);
 
@@ -509,17 +506,17 @@ static NexusError *c_package_manifest_write(NexusDataArena *arena, ProteusRuntim
     }
 
     nexus_hash_digest_format(digest, NEXUS_SIZEOF(digest), hex, NEXUS_SIZEOF(hex));
-    nexus_json_writer_key(&writer, files[i].path);
+    nexus_json_writer_key(&writer, file->path);
     nexus_json_writer_string(&writer, hex);
-    listed[listed_count] = files[i].path;
-    listed_count++;
+    (void)nexus_data_list_append_pointer(listed, file->path);
   }
 
   nexus_json_writer_object_end(&writer);
-  fault = c_manifest_references_check(arena, manifest, listed, listed_count);
+  fault = c_manifest_references_check(arena, manifest, (const char *const *)nexus_data_list_data_get_const(listed),
+                                      (uint32)nexus_data_list_length_get(listed));
 
   if (fault != NULL) {
-    return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_CONCORDIA_LIBRARY_REFUSED_MANIFEST, C_REFUSAL, directory->buffer, fault);
+    return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_CONCORDIA_LIBRARY_REFUSED_MANIFEST, "'%s': %s", directory->buffer, fault);
   }
 
   /* The binary is among the files, so it lies in the package. */
@@ -545,24 +542,26 @@ static NexusError *c_package_seal_resolved(NexusDataArena *arena, ProteusRuntime
   const NexusJson *manifest;
   const char      *fault;
 
-  NexusFilesystemEntry *files      = NULL;
-  uint32                file_count = 0U;
-  NexusError           *restored;
+  NexusDataList *files = NULL;
+  NexusError    *restored;
 
   byte       signature[NEXUS_SIGNATURE_ED25519_SIZE];
   byte      *bytes;
   uint_large size;
-  uint32     i;
+  uint_large i;
 
-  error = nexus_filesystem_directory_entries_collect(arena, directory, TRUE, &files, &file_count);
+  error = nexus_filesystem_directory_entries_collect(arena, directory, TRUE, &files);
 
   if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
     return error;
   }
 
-  for (i = 0U; i < file_count; i++) {
-    if (files[i].type != NPT_FILE && files[i].type != NPT_DIRECTORY) {
-      return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_CONCORDIA_LIBRARY_UNSEALABLE_FILE, C_SEAL_NOT_FILE, directory->buffer, files[i].path);
+  for (i = 0U; i < nexus_data_list_length_get(files); i++) {
+    const NexusFilesystemEntry *file = (const NexusFilesystemEntry *)nexus_data_list_at_const(files, i);
+
+    if (file->type != NPT_FILE && file->type != NPT_DIRECTORY) {
+      return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_CONCORDIA_LIBRARY_UNSEALABLE_FILE, "'%s': \"%s\" is a link or not a regular file", directory->buffer,
+                                         file->path);
     }
   }
 
@@ -575,20 +574,21 @@ static NexusError *c_package_seal_resolved(NexusDataArena *arena, ProteusRuntime
   error = nexus_json_parse(arena, (const char *)bytes, size, &manifest);
 
   if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
-    return NEXUS_PROGRAM_ERRORS_WRAP(error, GLOBAL_CONCORDIA_LIBRARY_REFUSED_MANIFEST, C_REFUSAL, directory->buffer, C_FAULT_UNPARSED);
+    return NEXUS_PROGRAM_ERRORS_WRAP(error, GLOBAL_CONCORDIA_LIBRARY_REFUSED_MANIFEST, "'%s': %s", directory->buffer,
+                                     "concordia.json is not valid JSON");
   }
 
   fault = c_manifest_check(arena, manifest);
 
   if (fault == NULL && proteus == NULL && nexus_json_member_get(manifest, C_MEMBER_BINARY) != NULL) {
-    fault = C_FAULT_RUNTIME;
+    fault = "a package with a binary needs a Proteus runtime to be sealed";
   }
 
   if (fault != NULL) {
-    return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_CONCORDIA_LIBRARY_REFUSED_MANIFEST, C_REFUSAL, directory->buffer, fault);
+    return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_CONCORDIA_LIBRARY_REFUSED_MANIFEST, "'%s': %s", directory->buffer, fault);
   }
 
-  error = c_package_manifest_write(arena, proteus, directory, files, file_count, manifest, builder);
+  error = c_package_manifest_write(arena, proteus, directory, files, manifest, builder);
 
   if (error->code == GLOBAL_NEXUS_ERROR_SUCCESS) {
     error = nexus_signature_ed25519_sign(private_key, nexus_strings_string_builder_string_get(builder),
@@ -615,7 +615,8 @@ static NexusError *c_package_seal_resolved(NexusDataArena *arena, ProteusRuntime
     restored = nexus_filesystem_bytes_write(&manifest_path, bytes, size);
 
     if (restored->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
-      return NEXUS_PROGRAM_ERRORS_WRAP(restored, error->code, C_SEAL_NOT_RESTORED, error->message);
+      return NEXUS_PROGRAM_ERRORS_WRAP(restored, error->code, "the signature could not be written (%s), and the manifest could not be restored",
+                                       error->message);
     }
   }
 
@@ -676,7 +677,8 @@ static NexusError *c_package_local_write(NexusDataArena *arena, const NexusPath 
 
   /* An identifier that is not UTF-8 is one no manifest may hold. */
   if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
-    return NEXUS_PROGRAM_ERRORS_WRAP(error, GLOBAL_CONCORDIA_LIBRARY_REFUSED_MANIFEST, C_REFUSAL, directory->buffer, C_FAULT_UNPARSED);
+    return NEXUS_PROGRAM_ERRORS_WRAP(error, GLOBAL_CONCORDIA_LIBRARY_REFUSED_MANIFEST, "'%s': %s", directory->buffer,
+                                     "concordia.json is not valid JSON");
   }
 
   /* Only the identifier can be at fault, and reading the manifest back says how. */
@@ -684,13 +686,13 @@ static NexusError *c_package_local_write(NexusDataArena *arena, const NexusPath 
 
   if (c_package_manifest_parse(arena, nexus_strings_string_builder_string_get(builder), nexus_strings_string_builder_length_get(builder),
                                &verification) == NULL) {
-    return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_CONCORDIA_LIBRARY_REFUSED_MANIFEST, C_REFUSAL, directory->buffer, verification.detail);
+    return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_CONCORDIA_LIBRARY_REFUSED_MANIFEST, "'%s': %s", directory->buffer, verification.detail);
   }
 
   error = nexus_filesystem_path_exists(&manifest_path, &is_present, FALSE);
 
   if (error->code == GLOBAL_NEXUS_ERROR_SUCCESS && is_present) {
-    return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_CONCORDIA_LIBRARY_REFUSED_MANIFEST, C_REFUSAL, directory->buffer, C_FAULT_PRESENT);
+    return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_CONCORDIA_LIBRARY_REFUSED_MANIFEST, "'%s': %s", directory->buffer, "there is a concordia.json already");
   }
 
   if (error->code == GLOBAL_NEXUS_ERROR_SUCCESS) {

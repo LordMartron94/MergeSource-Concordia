@@ -12,12 +12,6 @@
 #define C_INTERFACES_ACCEPTS   "accepts"
 #define C_INTERFACES_EXCLUDES  "excludes"
 
-#define C_INTERFACES_VERSION "%u.%u.%u"
-#define C_INTERFACES_EXACT   "=%s"
-#define C_INTERFACES_MINIMUM ">=%s"
-#define C_INTERFACES_SAME    "^%s"
-#define C_INTERFACES_BETWEEN ">=%s <=%s"
-
 #define C_INTERFACES_VERSION_CAPACITY 24U /* "65535.65535.65535" and more */
 #define C_INTERFACES_RANGE_CAPACITY   64U
 
@@ -28,7 +22,7 @@ static void c_interfaces_version_format(NexusSemanticVersion version, char out_t
   uint16 patch;
 
   nexus_version_unpack(version, &variant, &major, &minor, &patch);
-  nexus_strings_string_format_with_truncation(out_text, C_INTERFACES_VERSION_CAPACITY, C_INTERFACES_VERSION, major, minor, patch);
+  nexus_strings_string_format_with_truncation(out_text, C_INTERFACES_VERSION_CAPACITY, "%u.%u.%u", major, minor, patch);
 }
 
 /* Summary: the constraint in the manifest's version ranges, and what it excludes. */
@@ -43,16 +37,16 @@ static void c_interfaces_constraint_write(NexusJsonWriter *writer, const Proteus
 
   switch (constraint->form) {
   case PVF_COMPATIBLE:
-    nexus_strings_string_format_with_truncation(range, NEXUS_SIZEOF(range), C_INTERFACES_SAME, minimum);
+    nexus_strings_string_format_with_truncation(range, NEXUS_SIZEOF(range), "^%s", minimum);
     break;
   case PVF_EXACT:
-    nexus_strings_string_format_with_truncation(range, NEXUS_SIZEOF(range), C_INTERFACES_EXACT, minimum);
+    nexus_strings_string_format_with_truncation(range, NEXUS_SIZEOF(range), "=%s", minimum);
     break;
   case PVF_MINIMUM:
-    nexus_strings_string_format_with_truncation(range, NEXUS_SIZEOF(range), C_INTERFACES_MINIMUM, minimum);
+    nexus_strings_string_format_with_truncation(range, NEXUS_SIZEOF(range), ">=%s", minimum);
     break;
   case PVF_RANGE:
-    nexus_strings_string_format_with_truncation(range, NEXUS_SIZEOF(range), C_INTERFACES_BETWEEN, minimum, maximum);
+    nexus_strings_string_format_with_truncation(range, NEXUS_SIZEOF(range), ">=%s <=%s", minimum, maximum);
     break;
   default:
     NEXUS_PROGRAM_PANIC("an admitted image has the unknown constraint form %u", constraint->form);
@@ -127,7 +121,7 @@ const char *c_interfaces_identity_check(PPluginLoader *loader, PPlugin *plugin, 
   ProteusPluginMetadata metadata = proteus_plugin_loader_plugin_metadata_get(loader, plugin);
 
   if (!nexus_strings_string_equals(metadata.plugin_identifier, identifier) || metadata.plugin_version != version) {
-    return C_FAULT_IDENTITY;
+    return "the binary records another identifier or version than the manifest";
   }
 
   return NULL;

@@ -7,7 +7,9 @@ Description:
   directory, a bad profile, I/O). A problem with one package is never an error:
   it is a ConcordiaIssue. Everything returned lives in the arena given to the
   object's create function, until the caller releases it, and returned pointers
-  are read-only. Nothing is thread-safe: serialize all use of one catalog and
+  are read-only. A C array with its count in this file is plain data, which a
+  caller indexes, or writes as a literal in a profile or a trust: it is no
+  container the caller has to create. Nothing is thread-safe: serialize all use of one catalog and
   what is made from it.
 Layer: above Nexus, Proteus and Ordo.
 Errors:

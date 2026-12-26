@@ -3,73 +3,91 @@
 #include "../concordia.h"
 #include "./c_internal.h"
 
-const CHookPoint *c_hooks_point_find(const CHooks *hooks, const char *name) {
-  uint32 i;
+void c_hooks_initialize(NexusDataArena *arena, CHooks *hooks) {
+  hooks->points = nexus_data_list_create_in_arena(arena, NEXUS_SIZEOF(CHookPoint), 0U);
+  hooks->items  = nexus_data_list_create_in_arena(arena, NEXUS_SIZEOF(CHook), 0U);
+}
 
-  for (i = 0U; i < hooks->point_count; i++) {
-    if (nexus_strings_string_equals(hooks->points[i].name, name)) {
-      return &hooks->points[i];
+const CHookPoint *c_hooks_point_find(const CHooks *hooks, const char *name) {
+  uint_large i;
+
+  for (i = 0U; i < nexus_data_list_length_get(hooks->points); i++) {
+    const CHookPoint *point = (const CHookPoint *)nexus_data_list_at_const(hooks->points, i);
+
+    if (nexus_strings_string_equals(point->name, name)) {
+      return point;
     }
   }
 
   return NULL;
 }
 
-void c_hooks_point_add(NexusDataArena *arena, CHooks *hooks, const CHookPoint *point) {
-  hooks->points =
-      (CHookPoint *)nexus_data_arena_array_append(arena, hooks->points, &hooks->point_count, &hooks->point_capacity, point, NEXUS_SIZEOF(*point));
+void c_hooks_point_add(CHooks *hooks, const CHookPoint *point) {
+  (void)nexus_data_list_append(hooks->points, point);
 }
 
-void c_hooks_add(NexusDataArena *arena, CHooks *hooks, const CHook *hook) {
-  hooks->items = (CHook *)nexus_data_arena_array_append(arena, hooks->items, &hooks->count, &hooks->capacity, hook, NEXUS_SIZEOF(*hook));
+void c_hooks_add(CHooks *hooks, const CHook *hook) {
+  (void)nexus_data_list_append(hooks->items, hook);
 }
 
 void c_hooks_link(const CHooks *hooks) {
   ConcordiaFunction *next;
-  uint32             point;
-  uint32             i;
+  uint_large         point;
+  uint_large         i;
 
-  for (point = 0U; point < hooks->point_count; point++) {
-    next = hooks->points[point].original;
+  for (point = 0U; point < nexus_data_list_length_get(hooks->points); point++) {
+    const CHookPoint *declared = (const CHookPoint *)nexus_data_list_at_const(hooks->points, point);
 
-    for (i = 0U; i < hooks->count; i++) {
-      if (nexus_strings_string_equals(hooks->items[i].point, hooks->points[point].name)) {
-        *hooks->items[i].out_next = next;
-        next                      = hooks->items[i].hook;
+    next = declared->original;
+
+    for (i = 0U; i < nexus_data_list_length_get(hooks->items); i++) {
+      const CHook *hook = (const CHook *)nexus_data_list_at_const(hooks->items, i);
+
+      if (nexus_strings_string_equals(hook->point, declared->name)) {
+        *hook->out_next = next;
+        next            = hook->hook;
       }
     }
   }
 }
 
 void c_hooks_forget(CHooks *hooks, uint32 entry) {
+  uint_large length;
+
   for (;;) {
-    if (hooks->count == 0U || hooks->items[hooks->count - 1U].entry < entry) {
+    length = nexus_data_list_length_get(hooks->items);
+
+    if (length == 0U || ((const CHook *)nexus_data_list_at_const(hooks->items, length - 1U))->entry < entry) {
       break;
     }
 
-    hooks->count--;
+    (void)nexus_data_list_pop(hooks->items, NULL);
   }
 
   for (;;) {
-    if (hooks->point_count == 0U || hooks->points[hooks->point_count - 1U].entry < entry) {
+    length = nexus_data_list_length_get(hooks->points);
+
+    if (length == 0U || ((const CHookPoint *)nexus_data_list_at_const(hooks->points, length - 1U))->entry < entry) {
       break;
     }
 
-    hooks->point_count--;
+    (void)nexus_data_list_pop(hooks->points, NULL);
   }
 }
 
 ConcordiaFunction *c_hooks_head_get(const CHooks *hooks, const char *name) {
   const CHookPoint *point = c_hooks_point_find(hooks, name);
-  uint32            i;
+  uint_large        i;
 
   if (point == NULL) {
     return NULL;
   }
 
-  for (i = hooks->count; i > 0U; i--) {
-    if (nexus_strings_string_equals(hooks->items[i - 1U].point, name)) {
-      return hooks->items[i - 1U].hook;
+  for (i = nexus_data_list_length_get(hooks->items); i > 0U; i--) {
+    const CHook *hook = (const CHook *)nexus_data_list_at_const(hooks->items, i - 1U);
+
+    if (nexus_strings_string_equals(hook->point, name)) {
+      return hook->hook;
     }
   }
 

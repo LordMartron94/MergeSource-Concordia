@@ -4,11 +4,6 @@
 #include "../concordia.h"
 #include "./c_internal.h"
 
-#define C_FAULT_NOT_SIGNED     "it is not signed"
-#define C_FAULT_SIGNATURE_SIZE "concordia.sig is not a 64-byte signature"
-#define C_FAULT_SIGNER_OUTSIDE "its signer is not trusted for \"%s\""
-#define C_FAULT_NO_KEY         "no trusted key verifies its signature"
-
 NexusError *c_trust_signature_check(NexusDataArena *arena, const ConcordiaTrust *trust, const char *identifier, const byte *manifest,
                                     uint_large manifest_size, const byte *signature, uint_large signature_size, const char **out_fault) {
   NexusError *error;
@@ -20,14 +15,14 @@ NexusError *c_trust_signature_check(NexusDataArena *arena, const ConcordiaTrust 
 
   if (signature == NULL) {
     if (!trust->allow_unsigned) {
-      *out_fault = C_FAULT_NOT_SIGNED;
+      *out_fault = "it is not signed";
     }
 
     return NEXUS_PROGRAM_ERROR_SUCCESS();
   }
 
   if (signature_size != NEXUS_SIGNATURE_ED25519_SIZE) {
-    *out_fault = C_FAULT_SIGNATURE_SIZE;
+    *out_fault = "concordia.sig is not a 64-byte signature";
 
     return NEXUS_PROGRAM_ERROR_SUCCESS();
   }
@@ -46,7 +41,8 @@ NexusError *c_trust_signature_check(NexusDataArena *arena, const ConcordiaTrust 
     is_known = is_known || is_valid;
   }
 
-  *out_fault = is_known ? nexus_data_arena_string_format(arena, C_FAULT_SIGNER_OUTSIDE, identifier) : C_FAULT_NO_KEY;
+  *out_fault =
+      is_known ? nexus_data_arena_string_format(arena, "its signer is not trusted for \"%s\"", identifier) : "no trusted key verifies its signature";
 
   return NEXUS_PROGRAM_ERROR_SUCCESS();
 }

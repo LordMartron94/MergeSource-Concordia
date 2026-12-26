@@ -14,9 +14,6 @@ The seed file holds the 32 bytes of an Ed25519 seed, as proteus_sign reads it,
 and only its owner may have access to it.
 */
 
-#define C_SEAL_USAGE             "Usage: concordia_seal <package directory> <raw-seed-file>\n       concordia_seal --public-key <raw-seed-file>\n"
-#define C_SEAL_PRINT_LINE        "%s\n"
-#define C_SEAL_SEALED            "Sealed %s.\nPublic key: %s\n"
 #define C_SEAL_OPTION_PUBLIC_KEY "--public-key"
 #define C_SEAL_ERROR_CAPACITY    2048U
 
@@ -27,7 +24,7 @@ static void c_seal_error_print(NexusError *error) {
   buffer[NEXUS_SIZEOF(buffer) - 1U] = '\0';
 
   /* With standard error gone there is nowhere left to say anything. */
-  NEXUS_PROGRAM_CHECK(nexus_stdio_stderr_write_formatted(C_SEAL_PRINT_LINE, buffer));
+  NEXUS_PROGRAM_CHECK(nexus_stdio_stderr_write_formatted("%s\n", buffer));
   NEXUS_PROGRAM_CHECK(nexus_stdio_stderr_flush());
 }
 
@@ -74,7 +71,8 @@ int main(int argc, char **argv) {
 
   if (argc != 3 || nexus_strings_string_length_get(argv[1]) > NEXUS_FILESYSTEM_MAX_PATH_LENGTH ||
       nexus_strings_string_length_get(argv[2]) > NEXUS_FILESYSTEM_MAX_PATH_LENGTH) {
-    NEXUS_PROGRAM_CHECK(nexus_stdio_stderr_write_cstring(C_SEAL_USAGE));
+    NEXUS_PROGRAM_CHECK(nexus_stdio_stderr_write_cstring(
+        "Usage: concordia_seal <package directory> <raw-seed-file>\n       concordia_seal --public-key <raw-seed-file>\n"));
 
     return 1;
   }
@@ -98,9 +96,9 @@ int main(int argc, char **argv) {
     nexus_hash_digest_format(public_key, NEXUS_SIZEOF(public_key), public_text, NEXUS_SIZEOF(public_text));
 
     if (is_public_only) {
-      error = nexus_stdio_stdout_write_formatted(C_SEAL_PRINT_LINE, public_text);
+      error = nexus_stdio_stdout_write_formatted("%s\n", public_text);
     } else {
-      error = nexus_stdio_stdout_write_formatted(C_SEAL_SEALED, argv[1], public_text);
+      error = nexus_stdio_stdout_write_formatted("Sealed %s.\nPublic key: %s\n", argv[1], public_text);
     }
   }
 

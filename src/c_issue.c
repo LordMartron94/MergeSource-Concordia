@@ -3,39 +3,8 @@
 #include "../concordia.h"
 #include "./c_internal.h"
 
-#define C_ISSUE_OPENING         "Package %s "
-#define C_ISSUE_REJECTED        "was rejected"
-#define C_ISSUE_UNTRUSTED       "is not trusted"
-#define C_ISSUE_DUPLICATE       "was not added a second time"
-#define C_ISSUE_MISSING         "requires %s, which is missing"
-#define C_ISSUE_ABSENT          "is enabled and missing"
-#define C_ISSUE_USES_VERSION    "uses %s at a version it does not accept, so it loads without it"
-#define C_ISSUE_USES_IGNORED    "uses %s at a version it does not accept"
-#define C_ISSUE_VERSION         "requires another version of %s"
-#define C_ISSUE_CYCLE           "is part of a dependency cycle"
-#define C_ISSUE_INCOMPATIBLE    "is incompatible with %s"
-#define C_ISSUE_EXCLUDED        "was left out because it is incompatible with %s"
-#define C_ISSUE_RANGED_NAME     "gives a version range for %s, but a provided name takes none"
-#define C_ISSUE_RANGE_WAIVED    ", and the profile overrides that"
-#define C_ISSUE_UNCHOSEN        "requires %s, and no provider is chosen among "
-#define C_ISSUE_CANDIDATE_FIRST "%s"
-#define C_ISSUE_CANDIDATE_NEXT  ", %s"
-#define C_ISSUE_FIELD           "sets a field that %s also sets"
-#define C_ISSUE_PATCH           "has a patch operation that was skipped"
-#define C_ISSUE_HOOK            "replaces a hook point that %s also replaces"
-#define C_ISSUE_LEFT_OUT        "was left out because %s was left out"
-#define C_ISSUE_ROOT            ", starting with %s"
-#define C_ISSUE_LOAD            "failed to load"
-#define C_ISSUE_HOOK_REFUSED    "has a hook that was not added, on %s"
-#define C_ISSUE_POINT_REFUSED   "has a hook point that was refused, %s"
-#define C_ISSUE_FORCED          "is forced to load after %s by the profile"
-#define C_ISSUE_INCOMPATIBILITY " (%s)"
-#define C_ISSUE_RESOLVER        ", resolved by %s"
-#define C_ISSUE_OVERRIDDEN      ", which the profile overrides"
-#define C_ISSUE_DETAIL          ": %s"
-#define C_ISSUE_END             "."
-
-#define C_ISSUE_OTHER_UNNAMED "another package"
+/* Ends a sentence that does not end itself. */
+#define C_ISSUE_END "."
 
 /* Summary: stops on a failure, which a growable builder has none of. */
 static void c_issue_append_check(NexusError *error) {
@@ -68,109 +37,110 @@ const char *concordia_issue_format(NexusDataArena *arena, const ConcordiaIssue *
   is_ranged_name = issue->kind == CIK_WRONG_VERSION && issue->detail != NULL && nexus_strings_string_equals(issue->detail, C_FAULT_NAME_VERSION);
 
   builder = nexus_strings_string_builder_create_growable(0U);
-  other   = issue->other != NULL ? issue->other : C_ISSUE_OTHER_UNNAMED;
-  c_issue_append_check(nexus_strings_string_builder_append_formatted(&builder, C_ISSUE_OPENING, issue->package));
+  other   = issue->other != NULL ? issue->other : "another package";
+  c_issue_append_check(nexus_strings_string_builder_append_formatted(&builder, "Package %s ", issue->package));
 
   switch (issue->kind) {
   case CIK_REJECTED_MANIFEST:
-    c_issue_append_check(nexus_strings_string_builder_append(&builder, C_ISSUE_REJECTED));
+    c_issue_append_check(nexus_strings_string_builder_append(&builder, "was rejected"));
     break;
   case CIK_UNTRUSTED:
-    c_issue_append_check(nexus_strings_string_builder_append(&builder, C_ISSUE_UNTRUSTED));
+    c_issue_append_check(nexus_strings_string_builder_append(&builder, "is not trusted"));
     break;
   case CIK_DUPLICATE:
-    c_issue_append_check(nexus_strings_string_builder_append(&builder, C_ISSUE_DUPLICATE));
+    c_issue_append_check(nexus_strings_string_builder_append(&builder, "was not added a second time"));
     break;
   case CIK_MISSING_REQUIREMENT:
-    c_issue_append_check(nexus_strings_string_builder_append_formatted(&builder, C_ISSUE_MISSING, other));
+    c_issue_append_check(nexus_strings_string_builder_append_formatted(&builder, "requires %s, which is missing", other));
     break;
   case CIK_NOT_INSTALLED:
-    c_issue_append_check(nexus_strings_string_builder_append(&builder, C_ISSUE_ABSENT));
+    c_issue_append_check(nexus_strings_string_builder_append(&builder, "is enabled and missing"));
     break;
   case CIK_WRONG_VERSION:
     if (is_ranged_name) {
-      c_issue_append_check(nexus_strings_string_builder_append_formatted(&builder, C_ISSUE_RANGED_NAME, other));
+      c_issue_append_check(
+          nexus_strings_string_builder_append_formatted(&builder, "gives a version range for %s, but a provided name takes none", other));
       break;
     }
 
-    sentence = C_ISSUE_VERSION;
+    sentence = "requires another version of %s";
 
     /* Only a use is a warning, and an overridden one does not load without the package. */
     if (issue->is_warning) {
-      sentence = issue->is_overridden ? C_ISSUE_USES_IGNORED : C_ISSUE_USES_VERSION;
+      sentence = issue->is_overridden ? "uses %s at a version it does not accept" : "uses %s at a version it does not accept, so it loads without it";
     }
 
     c_issue_append_check(nexus_strings_string_builder_append_formatted(&builder, sentence, other));
     break;
   case CIK_CYCLE:
-    c_issue_append_check(nexus_strings_string_builder_append(&builder, C_ISSUE_CYCLE));
+    c_issue_append_check(nexus_strings_string_builder_append(&builder, "is part of a dependency cycle"));
     break;
   case CIK_INCOMPATIBLE:
-    sentence = issue->is_warning || issue->is_overridden ? C_ISSUE_INCOMPATIBLE : C_ISSUE_EXCLUDED;
+    sentence = issue->is_warning || issue->is_overridden ? "is incompatible with %s" : "was left out because it is incompatible with %s";
     c_issue_append_check(nexus_strings_string_builder_append_formatted(&builder, sentence, other));
     break;
   case CIK_PROVIDER_UNCHOSEN:
-    c_issue_append_check(nexus_strings_string_builder_append_formatted(&builder, C_ISSUE_UNCHOSEN, other));
+    c_issue_append_check(nexus_strings_string_builder_append_formatted(&builder, "requires %s, and no provider is chosen among ", other));
 
     for (i = 0U; i < issue->candidate_count; i++) {
-      c_issue_append_check(
-          nexus_strings_string_builder_append_formatted(&builder, i == 0U ? C_ISSUE_CANDIDATE_FIRST : C_ISSUE_CANDIDATE_NEXT, issue->candidates[i]));
+      c_issue_append_check(nexus_strings_string_builder_append_formatted(&builder, i == 0U ? "%s" : ", %s", issue->candidates[i]));
     }
 
     break;
   case CIK_FIELD_SET_TWICE:
-    c_issue_append_check(nexus_strings_string_builder_append_formatted(&builder, C_ISSUE_FIELD, other));
+    c_issue_append_check(nexus_strings_string_builder_append_formatted(&builder, "sets a field that %s also sets", other));
     break;
   case CIK_INVALID_PATCH:
-    c_issue_append_check(nexus_strings_string_builder_append(&builder, C_ISSUE_PATCH));
+    c_issue_append_check(nexus_strings_string_builder_append(&builder, "has a patch operation that was skipped"));
     break;
   case CIK_HOOK_REPLACED_TWICE:
-    c_issue_append_check(nexus_strings_string_builder_append_formatted(&builder, C_ISSUE_HOOK, other));
+    c_issue_append_check(nexus_strings_string_builder_append_formatted(&builder, "replaces a hook point that %s also replaces", other));
     break;
   case CIK_REQUIREMENT_LEFT_OUT:
     if (issue->other == NULL && issue->cause != NULL) {
       other = issue->cause;
     }
 
-    c_issue_append_check(nexus_strings_string_builder_append_formatted(&builder, C_ISSUE_LEFT_OUT, other));
+    c_issue_append_check(nexus_strings_string_builder_append_formatted(&builder, "was left out because %s was left out", other));
 
     if (issue->cause != NULL && !nexus_strings_string_equals(issue->cause, other)) {
-      c_issue_append_check(nexus_strings_string_builder_append_formatted(&builder, C_ISSUE_ROOT, issue->cause));
+      c_issue_append_check(nexus_strings_string_builder_append_formatted(&builder, ", starting with %s", issue->cause));
     }
 
     break;
   case CIK_LOAD_FAILED:
-    c_issue_append_check(nexus_strings_string_builder_append(&builder, C_ISSUE_LOAD));
+    c_issue_append_check(nexus_strings_string_builder_append(&builder, "failed to load"));
     break;
   case CIK_HOOK_REFUSED:
-    c_issue_append_check(nexus_strings_string_builder_append_formatted(&builder, C_ISSUE_HOOK_REFUSED, other));
+    c_issue_append_check(nexus_strings_string_builder_append_formatted(&builder, "has a hook that was not added, on %s", other));
     break;
   case CIK_HOOK_POINT_REFUSED:
-    c_issue_append_check(nexus_strings_string_builder_append_formatted(&builder, C_ISSUE_POINT_REFUSED, other));
+    c_issue_append_check(nexus_strings_string_builder_append_formatted(&builder, "has a hook point that was refused, %s", other));
     break;
   case CIK_FORCED_ORDER:
-    c_issue_append_check(nexus_strings_string_builder_append_formatted(&builder, C_ISSUE_FORCED, other));
+    c_issue_append_check(nexus_strings_string_builder_append_formatted(&builder, "is forced to load after %s by the profile", other));
     break;
   default:
     NEXUS_PROGRAM_PANIC("unknown ConcordiaIssueKind %u", (uint32)issue->kind);
   }
 
   if (issue->incompatibility != NULL) {
-    c_issue_append_check(nexus_strings_string_builder_append_formatted(&builder, C_ISSUE_INCOMPATIBILITY, issue->incompatibility));
+    c_issue_append_check(nexus_strings_string_builder_append_formatted(&builder, " (%s)", issue->incompatibility));
   }
 
   if (issue->resolved_by != NULL) {
-    c_issue_append_check(nexus_strings_string_builder_append_formatted(&builder, C_ISSUE_RESOLVER, issue->resolved_by));
+    c_issue_append_check(nexus_strings_string_builder_append_formatted(&builder, ", resolved by %s", issue->resolved_by));
   }
 
   /* A forced order is the profile's own, and its sentence says so. */
   if (issue->is_overridden && issue->kind != CIK_FORCED_ORDER) {
-    c_issue_append_check(nexus_strings_string_builder_append(&builder, is_ranged_name ? C_ISSUE_RANGE_WAIVED : C_ISSUE_OVERRIDDEN));
+    c_issue_append_check(
+        nexus_strings_string_builder_append(&builder, is_ranged_name ? ", and the profile overrides that" : ", which the profile overrides"));
   }
 
   /* The sentence of a ranged name says its detail itself. */
   if (issue->detail != NULL && !is_ranged_name) {
-    c_issue_append_check(nexus_strings_string_builder_append_formatted(&builder, C_ISSUE_DETAIL, issue->detail));
+    c_issue_append_check(nexus_strings_string_builder_append_formatted(&builder, ": %s", issue->detail));
   }
 
   /* A reason that a manifest wrote may end the sentence itself. */
