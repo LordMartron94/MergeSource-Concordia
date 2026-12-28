@@ -244,6 +244,15 @@ ctest --test-dir build -R concordia --output-on-failure
 CMake consumers link `Concordia::Concordia`. `concordia_seal` is built unless
 `CONCORDIA_BUILD_TOOLS` is `OFF`.
 
+## API reference
+
+The [API reference](docs/api/README.md) is generated from the public headers. To read it in a browser, run
+this from the Concordia directory and open the address it prints. It needs Python 3.9 or later and no packages.
+
+```sh
+python3 docs/api/serve.py
+```
+
 ## Licence
 
 MIT. See [LICENSE](LICENSE).
